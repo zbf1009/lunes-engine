@@ -54,6 +54,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .stage-drum--settling .stage-drum__row {
+    transition: transform 170ms cubic-bezier(.2, .85, .35, 1.1);
+  }
+}
+
 .stage-drum__row::before {
   content: '';
   position: absolute;

@@ -19,15 +19,16 @@ export function focusRow(sectors: readonly WheelSector[], index: number, offset:
   return sectors[(index - offset + n) % n];
 }
 
-export function focusPhase(current: WheelSector, rotation: number) {
-  // 在扇区中心附近略微吸附，越界前后保持连续，不改变真实指针归属。
+export function focusPhase(current: WheelSector, rotation: number, settled: boolean) {
+  if (settled) return 0;
+  // 每格中心慢、越界快，边界两侧的位移和速度连续。
   const delta = (rotation + current.center) % 360;
   const turns = delta - 360 * Math.round(delta / 360);
   const t = turns / (current.end - current.start);
-  return t * (.35 + 2.6 * t * t);
+  return t - .85 * Math.sin(2 * Math.PI * t) / (2 * Math.PI);
 }
 
-export type FocusPainter = (current: WheelSector, rotation: number, time: number, moving: boolean) => void;
+export type FocusPainter = (current: WheelSector, rotation: number, time: number, state: 'moving' | 'still' | 'settled') => void;
 
 export function StageFocusPane({ ref, sectors }: { ref: Ref<FocusPainter>; sectors: readonly WheelSector[] }) {
   const drum = useRef<HTMLDivElement>(null);
@@ -38,8 +39,11 @@ export function StageFocusPane({ ref, sectors }: { ref: Ref<FocusPainter>; secto
     let last: WheelSector | undefined;
     let previousTime = 0;
     let previousAngle = 0;
-    return (current, rotation, time, moving) => {
-      const phase = focusPhase(current, rotation);
+    return (current, rotation, time, state) => {
+      const moving = state === 'moving';
+      const phase = focusPhase(current, rotation, state === 'settled');
+      // 只在同一格内回正，跳帧越过边界时不能把上一项拖到中央。
+      root.classList.toggle('stage-drum--settling', state === 'settled' && last === current);
       const dt = time - previousTime;
       const rate = moving && previousTime && dt > 0 ? Math.abs(rotation - previousAngle) * sectors.length / (360 * dt) : 0;
       previousTime = moving ? time : 0;

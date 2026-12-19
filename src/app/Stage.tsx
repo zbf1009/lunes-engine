@@ -166,7 +166,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
       if (paintFocus) {
         const current = frame?.current ?? sectorAtPointer(sectors, rotation)!;
         const moving = !!frame && frame.phase !== 'settled' && !paused && !active?.plan.reducedMotion;
-        paintFocus(current, rotation, now, moving);
+        paintFocus(current, rotation, now, frame?.phase === 'settled' ? 'settled' : moving ? 'moving' : 'still');
       }
       const readout = !paintFocus && frame && frame.phase !== 'settled'
         ? pointerFocus(sectors, rotation, frame, paused) : undefined;

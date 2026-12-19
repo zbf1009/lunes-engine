@@ -43,18 +43,31 @@ describe('指针聚焦窗', () => {
     const start = sectors[0];
     const end = sectors[sectors.length - 1];
     const center = 720 - start.center;
-    expect(focusPhase(start, center)).toBeCloseTo(0);
-    expect(focusPhase(start, center - 10)).toBeLessThan(0);
-    expect(focusPhase(start, center + 10)).toBeGreaterThan(0);
+    expect(focusPhase(start, center, false)).toBeCloseTo(0);
+    expect(focusPhase(start, center - 10, false)).toBeLessThan(0);
+    expect(focusPhase(start, center + 10, false)).toBeGreaterThan(0);
     expect(focusRow(sectors, start.index, 1)).toBe(end);
-    expect(1 - focusPhase(start, 720 - 1e-7)).toBeCloseTo(-focusPhase(end, 720 + 1e-7));
+    expect(1 - focusPhase(start, 720 - 1e-7, false)).toBeCloseTo(-focusPhase(end, 720 + 1e-7, false));
+  });
+
+  it('经过每格中心时放慢，任意偏心落点都回到读数线，不改变盘面命中项', () => {
+    const sector = sectors[0];
+    const size = sector.end - sector.start;
+    const at = (fraction: number) => focusPhase(sector, -sector.center + size * fraction, false);
+    expect(at(.1) - at(0)).toBeLessThan(at(.5) - at(.4));
+    for (const side of [-1, 1]) {
+      const rotation = -sector.center + side * size * .35;
+      expect(focusPhase(sector, rotation, false)).not.toBe(0);
+      expect(focusPhase(sector, rotation, true)).toBe(0);
+      expect(sectorAtPointer(sectors, rotation)).toBe(sector);
+    }
   });
 
   it('五行可见区按实际顺序跨圈，不重复或反转', () => {
     const dense = layoutWheel(Array.from({ length: 57 }, (_, i) => ({ id: String(i), text: '港口' }))).sectors;
     expect([-2, -1, 0, 1, 2].map(i => focusRow(dense, 0, i)?.ordinal)).toEqual([3, 2, 1, 57, 56]);
     for (const sector of dense) {
-      expect(focusPhase(sector, -sector.center + 360 * 6)).toBeCloseTo(0);
+      expect(focusPhase(sector, -sector.center + 360 * 6, false)).toBeCloseTo(0);
     }
   });
 
