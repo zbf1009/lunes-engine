@@ -8,6 +8,7 @@
 # 依赖、构建与本地配置
 node_modules/
 dist/
+dist-lunes-engine/
 coverage/
 .wrangler/
 .env
