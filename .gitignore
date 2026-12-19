@@ -1,0 +1,18 @@
+# 本地设计资料；只共享正式决策与工程助手约定
+/LOCAL.md
+/docs/*
+!/docs/adr/
+!/docs/agents/
+/.scratch/
+
+# 依赖、构建与本地配置
+node_modules/
+dist/
+coverage/
+.wrangler/
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
