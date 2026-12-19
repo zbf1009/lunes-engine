@@ -40,6 +40,8 @@ button, input, textarea { font: inherit; }
   min-width: 0;
 }
 .app-shell { min-height: 100dvh; }
+.app-hosting { height: 100dvh; }
+.app-hosting .app-header { flex: none; }
 .app-main, .app-stage { flex: 1; }
 
 .app-header {
@@ -114,14 +116,26 @@ button, input, textarea { font: inherit; }
 .app-file-options > .app-compact-file { display: none; }
 .app-file-options > p { margin: 5px 11px 6px; color: var(--app-muted); font-size: .875rem; overflow-wrap: anywhere; }
 .app-file-notice {
-  margin: 0;
-  padding: 8px clamp(16px, 3.2vw, 48px);
-  border-bottom: 1px solid var(--app-rule);
-  color: var(--app-muted);
+  position: fixed;
+  z-index: 2;
+  top: 72px;
+  right: clamp(12px, 3.2vw, 48px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(24rem, calc(100% - 24px));
+  padding: 10px 16px;
+  border: 1px solid var(--app-rule);
+  border-radius: 10px;
+  background: var(--app-bg);
+  box-shadow: 0 4px 16px #19262712;
+  color: var(--app-accent-dark);
   font-size: .875rem;
-  text-align: right;
   overflow-wrap: anywhere;
 }
+.app-file-notice[role="status"] { pointer-events: none; }
+.app-file-notice[role="alert"] span { max-height: 30dvh; overflow: auto; }
+.app-file-notice .app-button { flex: none; }
 .app-error, .app-file-options > .app-error { color: var(--app-error); }
 
 .app-empty {

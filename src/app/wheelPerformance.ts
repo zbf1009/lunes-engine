@@ -75,31 +75,39 @@ export function wheelPoint(angle: number, radius: number) {
   return { x: Math.sin(radians) * radius, y: -Math.cos(radians) * radius };
 }
 
-/** 用文字外接圆测试任意朝向，保证保持水平的文字不越过扇区边。 */
-export function fitsWheelLabel(count: number, radius: number, width: number, height: number): boolean {
-  const center = radius * 0.63;
-  const edge = count === 1 ? radius : center * Math.sin(Math.min(Math.PI / 2, Math.PI / count));
-  return Math.hypot(width, height) / 2 + 2 <= Math.min(radius - center, edge);
-}
-
-const fastMs = 1000;
-const speed = 0.54; // 度/毫秒；与减速段起速相等。
-const readableMs = 230;
+const pushMs = 180;
+const fastMs = 420;
+const spinMs = 4000;
+const coastMs = spinMs - fastMs;
+const peakSpeed = 6 * 360 / 1000; // 度/毫秒
+const fastTravel = peakSpeed * (fastMs - pushMs / 2);
+const reducedMs = 1000;
+const landingMargin = 0.15;
+const readableHalfMs = 90;
 
 type SpinPlan = {
   layout: WheelLayout;
+  target: WheelSector;
   start: number;
-  brakeStart: number;
-  travel: number;
-  brakeMs: number;
   landing: number;
-  reducedMotion: boolean;
+} & (
+  | { reducedMotion: true }
+  | { reducedMotion: false; coastTravel: number; coastPower: number }
+);
+
+type Brake = {
+  startedAt: number;
+  duration: number;
+  from: number;
+  to: number;
+  tangent: number;
 };
 
 export type WheelSpin = { plan: SpinPlan } & (
   | { status: 'running'; startedAt: number }
   | { status: 'paused'; elapsed: number }
-  | { status: 'settled' }
+  | { status: 'stopping'; brake: Brake }
+  | { status: 'settled'; rotation: number }
 );
 
 export type WheelFrame = { rotation: number; current: WheelSector } & (
@@ -114,57 +122,124 @@ export function startWheelSpin(
   now: number,
   sample: () => number,
   reducedMotion: boolean,
+  landingFraction: number,
 ): WheelSpin | null {
   if (!layout.sectors.length) return null;
   const picked = pick(layout.items, sample());
   const target = layout.sectors.find((sector) => sector.item.id === picked.id)!;
-  const start = wrap(rotation);
-  const brakeStart = start + speed * fastMs;
-  const landing = wrap(-target.center);
-  const travel = 360 + wrap(landing - brakeStart);
-  const brakeMs = reducedMotion ? 0 : 2 * travel / speed;
-  return { status: 'running', startedAt: now, plan: { layout, start, brakeStart, travel, brakeMs, landing, reducedMotion } };
+  const interior = landingMargin + landingFraction * (1 - 2 * landingMargin);
+  const sectorAngle = target.start + (target.end - target.start) * interior;
+  if (reducedMotion) {
+    return { status: 'running', startedAt: now, plan: { layout, target, start: rotation, landing: wrap(-sectorAngle), reducedMotion } };
+  }
+
+  // 选最接近名义惯性距离的落点，始终向前；调整幂次让起速和时长不变。
+  const nominalLanding = rotation + fastTravel + peakSpeed * coastMs / 5;
+  const landing = nominalLanding + wrap(-sectorAngle - nominalLanding + 180) - 180;
+  const coastTravel = (landing - rotation) - fastTravel;
+  const coastPower = peakSpeed * coastMs / coastTravel;
+  return {
+    status: 'running', startedAt: now,
+    plan: { layout, target, start: rotation, landing, reducedMotion, coastTravel, coastPower },
+  };
 }
 
-export function stopWheelSpin(spin: WheelSpin): WheelSpin {
-  return { status: 'settled', plan: spin.plan };
+function coastTimeLeft(elapsed: number): number {
+  return Math.max(0, 1 - (elapsed - fastMs) / coastMs);
+}
+
+function spinRotation(plan: SpinPlan, elapsed: number): number {
+  if (elapsed <= 0 || plan.reducedMotion) return plan.start;
+  if (elapsed < pushMs) {
+    const t = elapsed / pushMs;
+    // 积分 smoothstep 速度：从静止平滑施力，到高速段保持同一瞬时速度。
+    return plan.start + peakSpeed * pushMs * t ** 3 * (1 - t / 2);
+  }
+  if (elapsed < fastMs) return plan.start + peakSpeed * (elapsed - pushMs / 2);
+  return plan.landing - plan.coastTravel * coastTimeLeft(elapsed) ** plan.coastPower;
+}
+
+function spinSpeed(plan: Extract<SpinPlan, { reducedMotion: false }>, elapsed: number): number {
+  if (elapsed < pushMs) {
+    const t = elapsed / pushMs;
+    return peakSpeed * t ** 2 * (3 - 2 * t);
+  }
+  if (elapsed < fastMs) return peakSpeed;
+  return peakSpeed * coastTimeLeft(elapsed) ** (plan.coastPower - 1);
+}
+
+export function stopWheelSpin(spin: WheelSpin, now: number): WheelSpin {
+  const { plan } = spin;
+  if (spin.status === 'settled') return spin;
+  if (spin.status === 'stopping') {
+    return now - spin.brake.startedAt >= spin.brake.duration
+      ? { status: 'settled', plan, rotation: spin.brake.to }
+      : spin;
+  }
+  const elapsed = spin.status === 'running' ? Math.max(0, now - spin.startedAt) : spin.elapsed;
+  if (plan.reducedMotion || elapsed >= spinMs) return { status: 'settled', plan, rotation: plan.landing };
+
+  const from = spinRotation(plan, elapsed);
+  const remaining = plan.landing - from;
+  const speed = spin.status === 'running' ? spinSpeed(plan, elapsed) : 0;
+  const fullTurns = Math.floor(remaining / 360);
+  const nearest = remaining - fullTurns * 360;
+  const minimumTravel = speed * 120 / 2;
+  const preferredTravel = speed * 420 / 2;
+  // 按平均半速估计制动距离；最多保留一圈，且绝不超过原来的落点。
+  const keepTurn = fullTurns > 0 && (nearest < minimumTravel || nearest + 180 < preferredTravel);
+  const to = plan.landing - (fullTurns - (keepTurn ? 1 : 0)) * 360;
+  const travel = to - from;
+  if (travel <= 0) return { status: 'settled', plan, rotation: from };
+  const duration = Math.min(580, speed > 0 ? 2 * travel / speed : 160 + travel / 0.85);
+  return { status: 'stopping', plan, brake: { startedAt: now, duration, from, to, tangent: speed * duration } };
 }
 
 export function toggleWheelPause(spin: WheelSpin, now: number): WheelSpin {
   if (spin.status === 'paused') return { status: 'running', startedAt: now - spin.elapsed, plan: spin.plan };
-  if (spin.status === 'settled') return spin;
-  const elapsed = now - spin.startedAt;
-  return elapsed >= fastMs + spin.plan.brakeMs
-    ? stopWheelSpin(spin)
+  if (spin.status !== 'running') return spin;
+  const elapsed = Math.max(0, now - spin.startedAt);
+  return elapsed >= (spin.plan.reducedMotion ? reducedMs : spinMs)
+    ? stopWheelSpin(spin, now)
     : { status: 'paused', elapsed, plan: spin.plan };
 }
 
-// 反求距离落点还有多少时间；超出减速距离的部分仍由高速段跑完。
-function timeLeft(plan: SpinPlan, distance: number): number {
-  return distance > plan.travel
-    ? plan.brakeMs + (distance - plan.travel) / speed
-    : plan.brakeMs * Math.sqrt(distance / plan.travel);
+function brakeRotation(brake: Brake, elapsed: number): number {
+  if (elapsed <= 0) return brake.from;
+  if (elapsed >= brake.duration) return brake.to;
+  const t = elapsed / brake.duration;
+  // 起速沿用在转的盘，暂停时从静止开始。起始切线最多是位移的两倍，故三次曲线不反转。
+  return brake.to - ((brake.to - brake.from) * (1 + 2 * t) - brake.tangent * t) * (1 - t) ** 2;
+}
+
+function settledFrame(plan: SpinPlan, rotation: number): WheelFrame {
+  return { phase: 'settled', rotation, current: plan.target, result: plan.target };
+}
+
+function brakingFrame(plan: SpinPlan, rotation: number, before: number, after: number): WheelFrame {
+  const angle = wrap(-rotation);
+  const current = sectorAtAngle(plan.layout.sectors, angle)!;
+  // 用未取模的位移检查指针两侧的停留时间，避免转过整圈而误判为同一候选。
+  const readable = rotation - before < current.end - angle && after - rotation <= angle - current.start;
+  return { phase: 'braking', rotation, current, readable };
 }
 
 export function wheelFrame(spin: WheelSpin, now: number): WheelFrame {
   const { plan } = spin;
-  const { sectors } = plan.layout;
-  const elapsed = spin.status === 'running' ? now - spin.startedAt : spin.status === 'paused' ? spin.elapsed : Infinity;
-  if (elapsed >= fastMs + plan.brakeMs) {
-    const current = sectorAtPointer(sectors, plan.landing)!;
-    return { phase: 'settled', rotation: plan.landing, current, result: current };
+  if (spin.status === 'settled') return settledFrame(plan, spin.rotation);
+  if (spin.status === 'stopping') {
+    const { brake } = spin;
+    const elapsed = now - brake.startedAt;
+    if (elapsed >= brake.duration) return settledFrame(plan, brake.to);
+    return brakingFrame(plan, brakeRotation(brake, elapsed),
+      brakeRotation(brake, elapsed - readableHalfMs), brakeRotation(brake, elapsed + readableHalfMs));
   }
-  if (elapsed < fastMs) {
-    const rotation = plan.reducedMotion ? plan.start : plan.start + speed * Math.max(0, elapsed);
-    return { phase: 'fast', rotation, current: sectorAtPointer(sectors, rotation)! };
+  const elapsed = spin.status === 'running' ? now - spin.startedAt : spin.elapsed;
+  if (elapsed >= (plan.reducedMotion ? reducedMs : spinMs)) return settledFrame(plan, plan.landing);
+  const rotation = spinRotation(plan, elapsed);
+  if (plan.reducedMotion || elapsed < fastMs) {
+    return { phase: 'fast', rotation, current: sectorAtPointer(plan.layout.sectors, rotation)! };
   }
-
-  const remaining = plan.travel * (1 - (elapsed - fastMs) / plan.brakeMs) ** 2;
-  const rotation = plan.brakeStart + (plan.travel - remaining);
-  const angle = wrap(-rotation);
-  const current = sectorAtAngle(sectors, angle)!;
-  const entry = remaining + (current.end - angle);
-  const exit = Math.max(0, remaining - (angle - current.start));
-  const readable = timeLeft(plan, entry) - timeLeft(plan, exit) >= readableMs;
-  return { phase: 'braking', rotation, current, readable };
+  return brakingFrame(plan, rotation,
+    spinRotation(plan, elapsed - readableHalfMs), spinRotation(plan, elapsed + readableHalfMs));
 }

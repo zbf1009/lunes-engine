@@ -27,7 +27,7 @@ interface Session {
 export function useProject(initialProject: Project) {
   const [project, setProject] = useState(initialProject);
   const [writing, setWriting] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ text: string }>();
   const [error, setError] = useState('');
   const [persistence, setPersistence] = useState('尚未写入本地文件。');
   const [recoveries, setRecoveries] = useState(availableDrafts);
@@ -58,6 +58,12 @@ export function useProject(initialProject: Project) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(undefined), 2500);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+
   function retainDraft() {
     clearTimeout(timer.current);
     const current = session.current;
@@ -80,7 +86,7 @@ export function useProject(initialProject: Project) {
     current.project = next;
     current.pending = current.unsaved = true;
     setProject(next);
-    setNotice('');
+    setNotice(undefined);
     setPersistence('当前修改尚未写入文件。');
     clearTimeout(timer.current);
     timer.current = window.setTimeout(retainDraft, 400);
@@ -91,7 +97,7 @@ export function useProject(initialProject: Project) {
     operation.current = true;
     setWriting(true);
     setError('');
-    setNotice('');
+    setNotice(undefined);
     try {
       return await action();
     } catch (failure) {
@@ -121,17 +127,13 @@ export function useProject(initialProject: Project) {
     return run(async () => {
       const before = session.current.project;
       const chosen = await chooseProjectFile();
-      if (!chosen) {
-        setNotice('已取消打开。');
-        return false;
-      }
+      if (!chosen) return false;
       const { project: next, legacy, origin } = await readProjectFile(chosen);
       if (before !== session.current.project) throw new Error('打开期间工程有新修改，未切换工程。请再次打开。');
       if (!replace(next, chosen.name)) return false;
       session.current.origin = origin;
-      setPersistence(legacy
-        ? `已导入「${chosen.name}」；原件只读，请另存为 JSON 工程。`
-        : `已打开「${chosen.name}」；尚未授权写回。`);
+      setNotice({ text: legacy ? `已导入 ${next.wheels.length} 个转盘` : '已打开工程' });
+      setPersistence(legacy ? '原盘库只读，保存时将另存为 JSON 工程。' : `「${chosen.name}」尚未授权写回。`);
       return true;
     });
   }
@@ -140,7 +142,8 @@ export function useProject(initialProject: Project) {
     return run(async () => {
       const next = drafts.read(draft.key);
       if (!replace(next, draft.name, draft.key)) return false;
-      setPersistence('已打开浏览器恢复稿作为副本，未写回原文件。');
+      setNotice({ text: '已恢复副本' });
+      setPersistence('恢复副本尚未写入文件。');
       return true;
     });
   }
@@ -153,33 +156,28 @@ export function useProject(initialProject: Project) {
       const handle = !chooseTarget && origin && 'handle' in origin
         ? origin.handle
         : await chooseSaveTarget(projectFileName(current.source));
-      if (!handle) {
-        setNotice('已取消保存，未写入文件。');
-        return false;
-      }
+      if (!handle) return false;
       const saved = await commitProjectFile(handle, projectBlob(snapshot), origin,
         (name) => window.confirm(`「${name}」已有内容。确认用当前工程替换吗？`));
-      if (!saved) {
-        setNotice('已取消替换，未写入文件。');
-        return false;
-      }
+      if (!saved) return false;
       current.origin = saved;
       current.source = saved.handle.name;
       if (current.project !== snapshot) {
-        setNotice(`已将先前修订保存到「${current.source}」，仍有未保存修改。`);
+        setNotice({ text: '已保存先前版本，仍有新修改' });
         return true;
       }
       clearTimeout(timer.current);
       current.pending = current.unsaved = false;
       const key = current.draftKey;
       current.draftKey = undefined;
+      setNotice({ text: '已保存' });
       setPersistence(`已保存到本地文件「${current.source}」。`);
       if (key) {
         try {
           drafts.remove(key);
           setRecoveries(availableDrafts());
         } catch {
-          setNotice('旧恢复稿未能清理，文件保存不受影响。');
+          setError('文件已保存，但未能清理旧恢复稿。');
         }
       }
       return true;
@@ -191,7 +189,7 @@ export function useProject(initialProject: Project) {
       const current = session.current;
       requestProjectDownload(projectBlob(current.project), projectFileName(current.source));
       setError('');
-      setNotice('已请求下载副本，未确认落盘；未写回原文件。');
+      setNotice({ text: '已请求下载副本' });
     } catch {
       setError('无法发起下载，当前工程未变。');
     }
@@ -199,7 +197,7 @@ export function useProject(initialProject: Project) {
 
   return {
     project, update, open, save: () => write(false), saveAs: () => write(true), download,
-    status: notice ? `${notice} ${persistence}` : persistence,
+    status: persistence, notice: notice?.text, dismissError: () => setError(''),
     error, writing, recoveries, recover,
   };
 }

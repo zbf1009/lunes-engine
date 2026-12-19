@@ -27,13 +27,13 @@ const initialProject: Project = {
 };
 
 export function App() {
-  const { project, update, open, save, saveAs, download, recover, recoveries, status, error, writing } = useProject(initialProject);
+  const { project, update, open, save, saveAs, download, recover, recoveries,
+    status, notice, error, dismissError, writing } = useProject(initialProject);
   const [selection, setSelection] = useState<string>();
   const [view, setView] = useState<'stage' | 'editor'>('stage');
   const [audience, setAudience] = useState(false);
   const [busy, setBusy] = useState(false);
   const [library, setLibrary] = useState(false);
-  const [fileNotice, setFileNotice] = useState(false);
   const [projectRevision, setProjectRevision] = useState(0);
   const [weightInputs, setWeightInputs] = useState<Map<string, WeightInput>>(() => new Map());
   const files = useRef<HTMLDivElement>(null);
@@ -123,7 +123,6 @@ export function App() {
 
   async function openFile(action = open) {
     files.current?.hidePopover();
-    setFileNotice(true);
     if (await action()) {
       select(undefined, 'stage');
       setProjectRevision((revision) => revision + 1);
@@ -132,14 +131,13 @@ export function App() {
 
   function saveFile(action: () => void) {
     files.current?.hidePopover();
-    setFileNotice(true);
     action();
   }
 
   const fileMessage = error || (writing ? '正在处理工程…' : status);
 
   return (
-    <div className="app-shell">
+    <div className={editing ? 'app-shell' : 'app-shell app-hosting'}>
       {!audience && <header className="app-header">
         <span className="app-brand"><Disc3 aria-hidden="true" />轮司 <span>Lunes</span></span>
         <nav className="app-nav" aria-label="工作区">
@@ -184,8 +182,11 @@ export function App() {
           {fileMessage && <p className={error ? 'app-error' : undefined}>{fileMessage}</p>}
         </div>
       </header>}
-      {!audience && (error || (fileNotice && !editing && fileMessage)) && (
-        <p className={`app-file-notice${error ? ' app-error' : ''}`} role={error ? 'alert' : 'status'}>{fileMessage}</p>
+      {!audience && (error || notice) && (
+        <div className={`app-file-notice${error ? ' app-error' : ''}`} role={error ? 'alert' : 'status'}>
+          <span>{error || notice}</span>
+          {error && <button type="button" className="app-button" onClick={dismissError}>关闭</button>}
+        </div>
       )}
       <main className="app-main" inert={writing && !editing}>
         {!editing && <div className="app-stage" key={projectRevision}>

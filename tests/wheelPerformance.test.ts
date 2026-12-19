@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
-  fitsWheelLabel, layoutWheel, sectorAtPointer, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame,
+  layoutWheel, sectorAtPointer, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame, type WheelSpin,
 } from '../src/app/wheelPerformance';
 
 const items = [
@@ -15,6 +15,19 @@ const items = [
 ];
 
 const layout = layoutWheel(items);
+
+function traceUntilSettled(spin: WheelSpin, start: number, limitMs: number, stepMs: number) {
+  let previous = wheelFrame(spin, start);
+  for (let elapsed = stepMs; elapsed <= limitMs; elapsed += stepMs) {
+    const frame = wheelFrame(spin, start + elapsed);
+    expect(frame.rotation).toBeGreaterThanOrEqual(previous.rotation - 1e-9);
+    expect(frame.current).toBe(sectorAtPointer(spin.plan.layout.sectors, frame.rotation));
+    if (frame.phase === 'settled') return { frame, elapsed };
+    expect(frame).not.toHaveProperty('result');
+    previous = frame;
+  }
+  throw new Error('转盘未在预期时间内停稳');
+}
 
 describe('盘面几何', () => {
   it('跳过零权重，为可抽取的低概率项保留完整扇区', () => {
@@ -39,8 +52,8 @@ describe('盘面几何', () => {
     expect(first).toMatchObject({ item: { id: 'second-echo' }, ordinal: 2 });
     expect(second).toMatchObject({ item: { id: 'third' }, ordinal: 3 });
 
-    const spin = startWheelSpin(duplicates, 0, 0, () => 0.5, false)!;
-    expect(wheelFrame(stopWheelSpin(spin), 0)).toMatchObject({ phase: 'settled', result: second });
+    const spin = startWheelSpin(duplicates, 0, 0, () => 0.5, false, 0.25)!;
+    expect(wheelFrame(spin, 5000)).toMatchObject({ phase: 'settled', result: second });
   });
 
   it('按固定指针反方向读角，边界左闭右开，跨圈能区分同名项', () => {
@@ -56,13 +69,6 @@ describe('盘面几何', () => {
     const seven = layoutWheel(Array.from({ length: 7 }, (_, i) => ({ id: String(i), text: '回声' })));
     expect(sectorAtPointer(seven.sectors, -6 * 360 / 7)?.item.id).toBe('6');
   });
-
-  it('窄盘和密集盘不硬塞水平字，打开阅读空间后允许短名', () => {
-    expect(fitsWheelLabel(6, 136, 34, 16)).toBe(true);
-    expect(fitsWheelLabel(18, 136, 34, 16)).toBe(false);
-    expect(fitsWheelLabel(6, 136, 155, 16)).toBe(false);
-    expect(fitsWheelLabel(18, 200, 34, 16)).toBe(true);
-  });
 });
 
 describe('转盘演出', () => {
@@ -77,66 +83,143 @@ describe('转盘演出', () => {
       const unavailable = layoutWheel(entry.items);
       expect(unavailable.unavailable).toBe(entry.reason);
       expect(sectorAtPointer(unavailable.sectors, 0)).toBeUndefined();
-      expect(startWheelSpin(unavailable, 0, 0, sample, false)).toBeNull();
+      expect(startWheelSpin(unavailable, 0, 0, sample, false, 0.5)).toBeNull();
     }
     expect(sample).not.toHaveBeenCalled();
   });
 
-  it('一轮只抽一次，暂停、跳帧、继续与直接停盘都到同一个同名选项', () => {
+  it('一轮只抽一次，暂停、跳帧、继续与制动保留同名选项的原始身份', () => {
     const sample = vi.fn(() => 0.995);
-    const spin = startWheelSpin(layout, -36, 200, sample, false)!;
+    const start = 200;
+    const spin = startWheelSpin(layout, -36, start, sample, false, 0.23)!;
     const pauseAt = 1800;
+    const resumeAt = 9100;
     const beforePause = wheelFrame(spin, pauseAt);
     const paused = toggleWheelPause(spin, pauseAt);
-    expect(beforePause.phase).toBe('braking');
-    expect(wheelFrame(paused, 9100)).toEqual(beforePause);
-    const resumed = toggleWheelPause(paused, 9100);
-    expect(wheelFrame(resumed, 9300)).toEqual(wheelFrame(spin, pauseAt + 200));
+    expect(paused.status).toBe('paused');
+    expect(wheelFrame(paused, resumeAt)).toEqual(beforePause);
+    const resumed = toggleWheelPause(paused, resumeAt);
+    expect(wheelFrame(resumed, resumeAt + 200)).toEqual(wheelFrame(spin, pauseAt + 200));
 
     const settled = wheelFrame(spin, 8000);
     expect(settled).toMatchObject({
-      rotation: 36,
       phase: 'settled',
       result: { item: { id: 'second-echo', text: '回声' }, ordinal: 6, sameName: true },
     });
-    expect(settled.current).toBe(sectorAtPointer(layout.sectors, settled.rotation));
     expect(wheelFrame(resumed, 15000)).toEqual(settled);
-    expect(wheelFrame(stopWheelSpin(paused), pauseAt)).toEqual(settled);
     expect(wheelFrame(spin, pauseAt)).toEqual(beforePause);
+
+    const stopping = stopWheelSpin(paused, resumeAt);
+    expect(stopping.status).toBe('stopping');
+    expect(wheelFrame(stopping, resumeAt).rotation).toBe(beforePause.rotation);
+    expect(wheelFrame(stopping, resumeAt + 1).rotation - beforePause.rotation).toBeLessThan(0.03);
+    const stopped = traceUntilSettled(stopping, resumeAt, 700, 10).frame;
+    expect(stopped.result).toBe(settled.current);
+    expect(stopped.rotation - beforePause.rotation).toBeLessThan(360);
     expect(sample).toHaveBeenCalledTimes(1);
 
     sample.mockReturnValue(0);
-    const next = startWheelSpin(layout, settled.rotation, 15000, sample, false)!;
-    expect(wheelFrame(next, 15000).rotation).toBe(settled.rotation);
+    const next = startWheelSpin(layout, stopped.rotation, 15000, sample, false, 0.7)!;
+    expect(wheelFrame(next, 15000).rotation).toBe(stopped.rotation);
     expect(wheelFrame(next, 20000).current.item.id).toBe('first-echo');
     expect(sample).toHaveBeenCalledTimes(2);
   });
 
-  it('高速轨迹不随抽中项变化，减速时只公开指针当刻所在项', () => {
-    const first = startWheelSpin(layout, 35, 100, () => 0.4, false)!;
-    const second = startWheelSpin(layout, 35, 100, () => 0.99, false)!;
-    for (const time of [100, 200, 600, 1099]) {
+  it('固定判定时视觉样本可落在密集盘命中扇区的不同安全位置', () => {
+    const dense = layoutWheel(Array.from({ length: 127 }, (_, i) => ({ id: String(i), text: '回声' })));
+    const sample = vi.fn(() => 0.995);
+    const fractions = [0, 0.5, 1 - Number.EPSILON].map((landingFraction) => {
+      const spin = startWheelSpin(dense, 719.99, 0, sample, false, landingFraction)!;
+      const frame = wheelFrame(spin, 5000);
+      expect(frame).toMatchObject({ phase: 'settled', result: { item: { id: '126' } } });
+      expect(sectorAtPointer(dense.sectors, frame.rotation)).toBe(frame.current);
+      const { start, end } = frame.current;
+      const local = (((-frame.rotation % 360 + 360) % 360) - start) / (end - start);
+      expect(local).toBeGreaterThan(0.05);
+      expect(local).toBeLessThan(0.95);
+      return local;
+    });
+    expect(fractions[2] - fractions[0]).toBeGreaterThan(0.4);
+    expect(fractions[1]).toBeGreaterThan(fractions[0]);
+    expect(fractions[1]).toBeLessThan(fractions[2]);
+    expect(sample).toHaveBeenCalledTimes(3);
+  });
+
+  it('短促起速后自然慢出，高速不分叉，减速末段才有可辨候选', () => {
+    const first = startWheelSpin(layout, 35, 100, () => 0.4, false, 0.02)!;
+    const second = startWheelSpin(layout, 35, 100, () => 0.99, false, 0.93)!;
+    for (const time of [100, 200, 280, 350]) {
       expect(wheelFrame(first, time)).toEqual(wheelFrame(second, time));
-      expect(wheelFrame(first, time)).not.toHaveProperty('result');
+      expect(wheelFrame(first, time)).toMatchObject({ phase: 'fast' });
     }
     for (const spin of [first, second]) {
-      for (const time of [1100, 1200, 1450, 1750]) {
-        const frame = wheelFrame(spin, time);
-        expect(frame.phase).toBe('braking');
-        expect(frame).not.toHaveProperty('result');
-        expect(frame.current).toBe(sectorAtPointer(layout.sectors, frame.rotation));
+      const { frame, elapsed } = traceUntilSettled(spin, 100, 4600, 10);
+      expect(elapsed).toBeGreaterThan(3400);
+      expect(elapsed).toBeLessThan(4500);
+      expect(frame.result).toBe(frame.current);
+      expect(wheelFrame(spin, 900)).toMatchObject({ phase: 'braking', readable: false });
+      expect(wheelFrame(spin, 100 + elapsed - 10).rotation).toBeCloseTo(frame.rotation, 2);
+      expect(wheelFrame(stopWheelSpin(spin, 100 + elapsed), 0)).toEqual(frame);
+
+      let previousSpeed = 0;
+      let previous = wheelFrame(spin, 100);
+      let readable = false;
+      for (let t = 5; t < elapsed; t += 5) {
+        const current = wheelFrame(spin, 100 + t);
+        const speed = (current.rotation - previous.rotation) / 5;
+        expect(Math.abs(speed - previousSpeed)).toBeLessThan(0.18);
+        if (t > 1500 && current.phase === 'braking' && current.readable) readable = true;
+        previousSpeed = speed;
+        previous = current;
       }
+      expect(readable).toBe(true);
+      const rps = (t: number) => (wheelFrame(spin, 100 + t + 5).rotation - wheelFrame(spin, 100 + t - 5).rotation) / 3.6;
+      expect(rps(20)).toBeLessThan(1);
+      expect(rps(180)).toBeGreaterThan(5);
+      expect(rps(180)).toBeLessThan(7);
+      expect(rps(1100)).toBeLessThan(rps(180));
+      expect(rps(2200)).toBeLessThan(rps(1100));
+      expect(rps(elapsed - 60)).toBeLessThan(0.03);
     }
   });
 
-  it('单项抽取一次，减少动态时停在原位直至揭晓', () => {
+  it.each([45, 240, 900, 2300, 3550])('第 %i 毫秒主动制动时从当刻角度与速度继续向前', (stopAt) => {
+    const start = 321;
+    const now = start + stopAt;
+    const sample = vi.fn(() => 0);
+    const spin = startWheelSpin(layout, 999, start, sample, false, 0.91)!;
+    const beforeStop = wheelFrame(spin, now);
+    const stopping = stopWheelSpin(spin, now);
+    expect(stopping.status).toBe('stopping');
+    expect(wheelFrame(stopping, now).rotation).toBe(beforeStop.rotation);
+    expect(wheelFrame(stopping, now)).not.toHaveProperty('result');
+    const advance = wheelFrame(stopping, now + 1).rotation - beforeStop.rotation;
+    const originalAdvance = wheelFrame(spin, now + 1).rotation - beforeStop.rotation;
+    expect(Math.abs(advance - originalAdvance)).toBeLessThan(0.04);
+    expect(toggleWheelPause(stopping, now + 1)).toBe(stopping);
+    expect(stopWheelSpin(stopping, now + 1)).toBe(stopping);
+
+    const { frame, elapsed } = traceUntilSettled(stopping, now, 650, 5);
+    const natural = wheelFrame(spin, start + 5000);
+    expect(frame.result).toBe(natural.current);
+    expect(frame.rotation).toBeLessThanOrEqual(natural.rotation);
+    expect(frame.rotation - beforeStop.rotation).toBeLessThan(stopAt >= 2300 ? 360 : 720);
+    if (stopAt >= 2300) expect(frame.rotation).toBe(natural.rotation);
+    expect(frame.rotation - wheelFrame(stopping, now + elapsed - 5).rotation).toBeLessThan(1);
+    expect(wheelFrame(stopWheelSpin(stopping, now + elapsed), 0)).toEqual(frame);
+    expect(sample).toHaveBeenCalledTimes(1);
+  });
+
+  it('单项只抽一次，减少动态时静止等揭晓且主动停盘无需制动帧', () => {
     const lone = layoutWheel([items[0], { id: 'only', text: '唯一可抽' }]);
     const sample = vi.fn(() => 0.999999);
-    const spin = startWheelSpin(lone, 50, 0, sample, true)!;
-    expect(sectorAtPointer(lone.sectors, 999)?.item.id).toBe('only');
-    expect(wheelFrame(spin, 999)).toMatchObject({ rotation: 50, phase: 'fast' });
-    expect(wheelFrame(spin, 999)).not.toHaveProperty('result');
-    expect(wheelFrame(spin, 1000)).toMatchObject({ rotation: 180, phase: 'settled', result: { item: { id: 'only' } } });
+    const spin = startWheelSpin(lone, 50, 0, sample, true, 0.37)!;
+    expect(wheelFrame(spin, 250)).toMatchObject({ rotation: 50, phase: 'fast' });
+    expect(wheelFrame(spin, 250)).not.toHaveProperty('result');
+    const settled = wheelFrame(spin, 1500);
+    expect(settled).toMatchObject({ phase: 'settled', result: { item: { id: 'only' } } });
+    expect(wheelFrame(stopWheelSpin(spin, 250), 250)).toEqual(settled);
+    expect(sectorAtPointer(lone.sectors, settled.rotation)).toBe(settled.current);
     expect(sample).toHaveBeenCalledTimes(1);
   });
 });
