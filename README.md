@@ -6,6 +6,8 @@
 
 项目处于原型准备阶段，尚无可运行版本。首个目标是让作者能手填一组转盘、录制干净的观众画面，并从本地文件继续一段中断的故事。
 
+[查看原型路线图](https://github.com/zbf1009/lunes-engine/issues/1) · [按里程碑查看进度](https://github.com/zbf1009/lunes-engine/milestones)
+
 ## 项目约定
 
 - [领域术语](GLOSSARY.md)
