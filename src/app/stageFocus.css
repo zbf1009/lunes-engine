@@ -26,7 +26,7 @@
 
 .stage-drum::before {
   inset-inline: 1.75rem 0;
-  block-size: 22%;
+  block-size: 20%;
   border-radius: .5rem;
   background: #e2efeb;
 }
@@ -42,7 +42,7 @@
 .stage-drum__row:not([hidden]) {
   position: absolute;
   inset: 50% 0 auto 0;
-  block-size: 24%;
+  block-size: 20%;
   display: grid;
   grid-template-columns: 3ch minmax(0, 1fr);
   align-items: center;
@@ -61,7 +61,7 @@
   inline-size: .85rem;
   block-size: 1px;
   background: var(--stage-muted);
-  box-shadow: -.35rem -6cqh var(--stage-line), -.35rem 6cqh var(--stage-line);
+  box-shadow: -.35rem -5cqh var(--stage-line), -.35rem 5cqh var(--stage-line);
 }
 
 .stage-drum__row span { text-align: end; font-weight: 550; }
@@ -85,7 +85,7 @@
   position: absolute;
   inset-inline: 2.375rem .625rem;
   top: 50%;
-  transform: translateY(-50%) scaleY(1.35);
+  transform: translateY(-50%);
   font-weight: 600;
   white-space: pre;
   overflow: hidden;

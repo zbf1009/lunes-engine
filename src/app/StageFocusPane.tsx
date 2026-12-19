@@ -60,13 +60,9 @@ export function StageFocusPane({ ref, sectors }: { ref: Ref<FocusPainter>; secto
         }
         if (el.hidden) continue;
         const position = offset - phase;
-        const angle = position * .44;
-        const depth = Math.max(0, Math.cos(angle));
-        const emphasis = Math.max(0, 1 - Math.abs(position));
-        const scale = .84 + .16 * emphasis;
-        const y = Math.sin(angle) / .44;
-        el.style.transform = `translateY(${(y - .5) * 100}%) scale(${scale}, ${scale * depth})`;
-        el.style.opacity = String(Math.min(1, depth * 1.08));
+        const distance = Math.abs(position);
+        const scale = 1 - .16 * Math.min(1, distance) - .1 * Math.max(0, distance - 1);
+        el.style.transform = `translateY(${(position - .5) * 100}%) scale(${scale})`;
       }
       last = current;
     };
