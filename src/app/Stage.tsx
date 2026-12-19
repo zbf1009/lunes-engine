@@ -4,12 +4,14 @@ import { Pause, Play, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Wheel } from '../core/index';
 import { StageCandidates, StageDetails } from './StageDetails';
+import { pointerFocus, StageFocusPane, type FocusPainter } from './StageFocusPane';
 import { chooseWheelLabels, labelRadius, labelSize, viewSize, wheelRadius as radius, type LabelMode } from './stageLabels';
 import {
   layoutWheel, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame, wheelPoint,
   type WheelFrame, type WheelSector, type WheelSpin,
 } from './wheelPerformance';
 import './stage.css';
+import './stageFocus.css';
 
 type StageProps = {
   wheel: Wheel;
@@ -36,6 +38,10 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
   const face = useRef<SVGSVGElement>(null);
   const rotor = useRef<SVGGElement>(null);
   const focus = useRef<HTMLParagraphElement>(null);
+  const focusPane = useRef<FocusPainter>(null);
+  const legendBox = useRef<HTMLElement>(null);
+  const legendList = useRef<HTMLDivElement>(null);
+  const [legendOverflows, setLegendOverflows] = useState(false);
   const [labels, setLabels] = useState<{ mode: LabelMode; units: number }>({ mode: 'none', units: 0 });
 
   const active = spin && (spin.status !== 'settled' || spin.plan.layout === layout) ? spin : null;
@@ -46,6 +52,24 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
   const paths = useMemo(() => sectors.map(sectorPath), [sectors]);
   const busy = active !== null && active.status !== 'settled';
   const stopping = active?.status === 'stopping';
+  const legend = canSpin && labels.mode !== 'names';
+  const focused = legend && legendOverflows;
+
+  useLayoutEffect(() => {
+    if (!legend) return;
+    const box = legendBox.current!;
+    const list = legendList.current!;
+    function measureLegend() {
+      const height = box.getBoundingClientRect().height;
+      setLegendOverflows(height > 0 && list.getBoundingClientRect().height > height);
+    }
+    // The wheel row sizes the sidebar. Keep the list measurable even when it isn't shown.
+    measureLegend();
+    const observer = new ResizeObserver(measureLegend);
+    observer.observe(box);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [legend, shownLayout.items]);
 
   useLayoutEffect(() => {
     if (!canSpin) return;
@@ -127,6 +151,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
   useLayoutEffect(() => {
     const disk = rotor.current!;
     const pointerText = focus.current!;
+    const paintFocus = focusPane.current;
     let lastRotation: number | undefined;
     let lastFocusIndex: number | undefined = -1;
     let request = 0;
@@ -137,11 +162,13 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
         disk.setAttribute('transform', `rotate(${rotation} 0 0)`);
         lastRotation = rotation;
       }
-      const current = frame && frame.phase !== 'settled' &&
-        (active?.status === 'paused' || (frame.phase === 'braking' && frame.readable)) ? frame.current : null;
-      if (current?.index !== lastFocusIndex) {
-        pointerText.textContent = current ? `第 ${current.ordinal} 项 · ${current.item.text}` : '';
-        lastFocusIndex = current?.index;
+      const paused = active?.status === 'paused';
+      paintFocus?.(pointerFocus(sectors, rotation, frame, paused), sectors);
+      const readout = !paintFocus && frame && frame.phase !== 'settled'
+        ? pointerFocus(sectors, rotation, frame, paused) : undefined;
+      if (readout?.index !== lastFocusIndex) {
+        pointerText.textContent = readout ? `第 ${readout.ordinal} 项 · ${readout.item.text}` : '';
+        lastFocusIndex = readout?.index;
       }
     }
 
@@ -160,7 +187,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
 
     tick(performance.now());
     return () => cancelAnimationFrame(request);
-  }, [active, restingRotation, updateSpin]);
+  }, [active, focused, restingRotation, sectors, updateSpin]);
 
   const lastFrame = active?.status === 'settled' ? wheelFrame(active, 0) : null;
   const result = lastFrame?.phase === 'settled' ? lastFrame.result : null;
@@ -168,7 +195,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
     active?.status === 'paused' ? '继续' : result ? '再转一次' : '旋转';
   const ActionIcon = stopping ? Square : active?.status === 'running' ? Pause : result ? RotateCcw : Play;
   const wheelName = wheel.title.trim() ? wheel.title : '未命名转盘';
-  const legend = canSpin && labels.mode !== 'names';
+  const sceneClass = `stage__scene${legend ? ' stage__scene--legend' : ''}${focused ? ' stage__scene--focused' : ''}`;
   const interactive = audience && canSpin && !stopping;
 
   return (
@@ -177,7 +204,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
         <h1>{wheelName}</h1>
         {!audience && canSpin && <StageDetails items={shownLayout.items} nonProportional={shownLayout.nonProportional} />}
       </header>
-      <div className={legend ? 'stage__scene stage__scene--legend' : 'stage__scene'}>
+      <div className={sceneClass}>
         <div className="stage__wheel">
           <svg ref={face} viewBox="-220 -220 440 440" aria-hidden="true"
             data-interactive={interactive ? '' : undefined} onClick={interactive ? operate : undefined}>
@@ -230,9 +257,12 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
           </>}
           {canSpin && <StageDetails items={shownLayout.items} />}
         </div>
-        {legend && <aside className="stage__legend" aria-label="候选一览" tabIndex={0}>
-          <h2>候选一览</h2>
-          <StageCandidates items={shownLayout.items} />
+        {legend && <aside ref={legendBox} className="stage__legend" aria-label={focused ? '指针聚焦窗' : '候选一览'}>
+          <div ref={legendList} className="stage__legend-list" style={focused ? { visibility: 'hidden' } : undefined}>
+            <h2>候选一览</h2>
+            <StageCandidates items={shownLayout.items} />
+          </div>
+          {focused && <StageFocusPane ref={focusPane} />}
         </aside>}
       </div>
       {audience && <div className="stage__exit-area" onClick={onExitAudience} aria-hidden="true" />}

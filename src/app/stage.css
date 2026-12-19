@@ -53,6 +53,9 @@
 }
 
 .stage__scene {
+  --result-size: clamp(1.25rem, 3.5cqw, 2rem);
+  /* 揭晓前就留出序号和两行结果，长文只在结果区内滚动。 */
+  --result-height: calc(2rem + 2.5 * var(--result-size));
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -145,8 +148,9 @@
   grid-area: readout;
   position: relative;
   inline-size: min(100%, 38rem);
-  min-block-size: 2.5rem;
+  block-size: var(--result-height);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
 }
 
@@ -167,7 +171,7 @@
   display: grid;
   justify-items: center;
   gap: .2rem;
-  max-block-size: max(3.5rem, 30cqh);
+  max-block-size: var(--result-height);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -183,7 +187,7 @@
 .stage__result strong {
   max-inline-size: 100%;
   color: var(--stage-ink);
-  font-size: clamp(1.25rem, 3.5cqw, 2rem);
+  font-size: var(--result-size);
   line-height: 1.25;
   white-space: pre-wrap;
 }
@@ -197,7 +201,6 @@
 .stage__controls {
   grid-area: controls;
   display: flex;
-  flex-wrap: wrap;
   justify-content: center;
   gap: .375rem;
   min-block-size: 2.75rem;
@@ -278,14 +281,19 @@
 .stage__legend {
   grid-area: legend;
   display: none;
-  align-self: center;
+  position: relative;
   justify-self: stretch;
-  max-block-size: 100%;
-  overflow: auto;
-  overscroll-behavior: contain;
+  min-block-size: 0;
+  grid-template: 100% / minmax(0, 1fr);
+  align-items: center;
+  overflow: clip;
+  text-align: start;
+}
+
+.stage__legend-list {
+  grid-area: 1 / 1;
   padding-inline: .75rem;
   border-inline-start: 1px solid var(--stage-line);
-  text-align: start;
 }
 
 .stage__legend h2,
@@ -370,7 +378,7 @@
   block-size: 3.5rem;
 }
 
-@container stage (width < 22rem) {
+@container stage (width < 23rem) {
   .stage__controls > button { padding-inline: .5rem; }
   .stage__controls .stage__action { min-inline-size: 6.25rem; }
 }
@@ -382,11 +390,12 @@
 
   .stage__scene--legend {
     grid-template-columns: minmax(0, min(64%, 34rem)) minmax(0, min(32%, 22rem));
-    grid-template-areas: 'wheel legend' 'readout legend' 'controls legend';
+    grid-template-areas: 'wheel legend' 'readout .' 'controls .';
   }
 
-  .stage__legend { display: block; }
-  .stage__scene--legend .stage__browse { display: none; }
+  .stage__legend { display: grid; }
+  .stage__scene--legend:not(.stage__scene--focused) .stage__browse,
+  .stage--audience .stage__scene--legend .stage__browse { display: none; }
 }
 
 @container stage (min-width: 34rem) and (height < 24rem) {
@@ -395,5 +404,6 @@
     grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr);
     grid-template-areas: 'wheel .' 'wheel readout' 'wheel controls' 'wheel .';
     min-block-size: 7rem;
+    --result-height: calc(2rem + 1.25 * var(--result-size));
   }
 }

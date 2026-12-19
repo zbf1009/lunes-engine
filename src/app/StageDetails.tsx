@@ -3,14 +3,7 @@
 import { Info, List, X } from 'lucide-react';
 import { useId, useState, type KeyboardEvent } from 'react';
 import { analyze, type WheelItem } from '../core/index';
-
-const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 6 });
-
-function formatProbability(value: number): string {
-  if (value > 0 && value < 1e-8) return '<0.000001%';
-  if (value < 1 && value > 1 - 1e-8) return '>99.999999%';
-  return percent.format(value);
-}
+import { formatProbability } from './formatProbability';
 
 export function StageCandidates({ items, probabilities }: {
   items: readonly WheelItem[];

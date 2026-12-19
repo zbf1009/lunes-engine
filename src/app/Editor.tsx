@@ -4,16 +4,9 @@ import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { analyze } from '../core';
 import type { Wheel } from '../core';
+import { formatProbability } from './formatProbability';
 import { newId } from './wheelEditing';
 import type { WeightInput } from './wheelEditing';
-
-const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 6 });
-
-function formatProbability(value: number): string {
-  if (value > 0 && value < 1e-8) return '<0.000001%';
-  if (value < 1 && value > 1 - 1e-8) return '>99.999999%';
-  return percent.format(value);
-}
 
 const unavailable = {
   empty: '转盘还没有选项，添加选项后即可计算概率。',
