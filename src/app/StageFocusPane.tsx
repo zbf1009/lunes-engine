@@ -10,48 +10,73 @@ export function pointerFocus(
   return paused || frame.phase === 'settled' || (frame.phase === 'braking' && frame.readable) ? frame.current : undefined;
 }
 
-export function focusNeighbors(sectors: readonly WheelSector[], current: WheelSector) {
-  const count = sectors.length;
-  // Clockwise rotor motion sends decreasing sector indices past the fixed pointer.
-  return {
-    previous: count > 2 ? sectors[(current.index + 1) % count] : undefined,
-    next: count > 1 ? sectors[(current.index + count - 1) % count] : undefined,
-  };
+// 顺时针旋转时，较小的扇区编号从下方进入。首尾各多留一行，越界时在遮罩外换字。
+const offsets = [-3, -2, -1, 0, 1, 2, 3];
+
+export function focusRow(sectors: readonly WheelSector[], index: number, offset: number) {
+  const n = sectors.length;
+  if (offset < -Math.floor((n - 1) / 2) || offset > Math.floor(n / 2)) return undefined;
+  return sectors[(index - offset + n) % n];
 }
 
-export type FocusPainter = (current: WheelSector | undefined, sectors: readonly WheelSector[]) => void;
-
-function describeNeighbor(label: string, sector: WheelSector | undefined): string {
-  return sector ? `${label} · 第 ${sector.ordinal} 项 · ${sector.item.text}` : '';
+export function focusPhase(current: WheelSector, rotation: number) {
+  // 在扇区中心附近略微吸附，越界前后保持连续，不改变真实指针归属。
+  const delta = (rotation + current.center) % 360;
+  const turns = delta - 360 * Math.round(delta / 360);
+  const t = turns / (current.end - current.start);
+  return t * (.35 + 2.6 * t * t);
 }
 
-export function StageFocusPane({ ref }: { ref: Ref<FocusPainter> }) {
-  const previousRow = useRef<HTMLParagraphElement>(null);
-  const ordinal = useRef<HTMLSpanElement>(null);
-  const name = useRef<HTMLElement>(null);
-  const nextRow = useRef<HTMLParagraphElement>(null);
+export type FocusPainter = (current: WheelSector, rotation: number, time: number, moving: boolean) => void;
+
+export function StageFocusPane({ ref, sectors }: { ref: Ref<FocusPainter>; sectors: readonly WheelSector[] }) {
+  const drum = useRef<HTMLDivElement>(null);
 
   useImperativeHandle(ref, () => {
-    let last: WheelSector | null | undefined = null;
-    return (current: WheelSector | undefined, sectors: readonly WheelSector[]) => {
-      if (current === last) return;
+    const root = drum.current!;
+    const rows = offsets.map((offset, i) => ({ offset, el: root.children[i] as HTMLElement }));
+    let last: WheelSector | undefined;
+    let previousTime = 0;
+    let previousAngle = 0;
+    return (current, rotation, time, moving) => {
+      const phase = focusPhase(current, rotation);
+      const dt = time - previousTime;
+      const rate = moving && previousTime && dt > 0 ? Math.abs(rotation - previousAngle) * sectors.length / (360 * dt) : 0;
+      previousTime = moving ? time : 0;
+      previousAngle = rotation;
+      // 每秒掠过几十项时只保留刻度和纵向拖影，避免高速闪读文字。
+      const smear = Math.min(1, Math.max(0, (rate - .012) / .025));
+      root.style.setProperty('--smear', String(smear));
+      for (const { offset, el } of rows) {
+        if (current !== last) {
+          const sector = focusRow(sectors, current.index, offset);
+          el.hidden = !sector;
+          if (sector) {
+            const number = String(sector.ordinal).padStart(2, '0');
+            el.children[0].textContent = number;
+            el.children[1].textContent = sector.item.text;
+            el.dataset.trail = `${number}    ${sector.item.text.slice(0, 18).replace(/\s/g, ' ')}`;
+          }
+        }
+        if (el.hidden) continue;
+        const position = offset - phase;
+        const angle = position * .44;
+        const depth = Math.max(0, Math.cos(angle));
+        const emphasis = Math.max(0, 1 - Math.abs(position));
+        const scale = .84 + .16 * emphasis;
+        const y = Math.sin(angle) / .44;
+        el.style.transform = `translateY(${(y - .5) * 100}%) scale(${scale}, ${scale * depth})`;
+        el.style.opacity = String(Math.min(1, depth * 1.08));
+      }
       last = current;
-      const neighbors = current && focusNeighbors(sectors, current);
-      previousRow.current!.textContent = describeNeighbor('上一项', neighbors?.previous);
-      ordinal.current!.textContent = current ? ` · 第 ${current.ordinal} 项` : '';
-      name.current!.textContent = current ? current.item.text : '旋转中';
-      nextRow.current!.textContent = describeNeighbor('下一项', neighbors?.next);
     };
-  }, []);
+  }, [sectors]);
 
   return <div className="stage-focus-pane">
-    <div className="stage-focus-pane__rows">
-      <p ref={previousRow} className="stage-focus-pane__neighbor" />
-      <div className="stage-focus-pane__current">
-        <h2>指针所指<span ref={ordinal} /></h2>
-        <strong ref={name} className="stage-focus-pane__name" />
-      </div>
-      <p ref={nextRow} className="stage-focus-pane__neighbor" />
+    <div className="stage-drum" ref={drum}>
+      {offsets.map(offset => <div className="stage-drum__row" key={offset} aria-current={offset === 0 ? 'true' : undefined}>
+        <span /><strong />
+      </div>)}
     </div>
   </div>;
 }

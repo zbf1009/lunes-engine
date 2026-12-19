@@ -7,7 +7,7 @@ import { StageCandidates, StageDetails } from './StageDetails';
 import { pointerFocus, StageFocusPane, type FocusPainter } from './StageFocusPane';
 import { chooseWheelLabels, labelRadius, labelSize, viewSize, wheelRadius as radius, type LabelMode } from './stageLabels';
 import {
-  layoutWheel, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame, wheelPoint,
+  layoutWheel, sectorAtPointer, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame, wheelPoint,
   type WheelFrame, type WheelSector, type WheelSpin,
 } from './wheelPerformance';
 import './stage.css';
@@ -156,14 +156,18 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
     let lastFocusIndex: number | undefined = -1;
     let request = 0;
 
-    function render(frame: WheelFrame | null) {
+    function render(frame: WheelFrame | null, now: number) {
       const rotation = frame?.rotation ?? restingRotation;
       if (rotation !== lastRotation) {
         disk.setAttribute('transform', `rotate(${rotation} 0 0)`);
         lastRotation = rotation;
       }
       const paused = active?.status === 'paused';
-      paintFocus?.(pointerFocus(sectors, rotation, frame, paused), sectors);
+      if (paintFocus) {
+        const current = frame?.current ?? sectorAtPointer(sectors, rotation)!;
+        const moving = !!frame && frame.phase !== 'settled' && !paused && !active?.plan.reducedMotion;
+        paintFocus(current, rotation, now, moving);
+      }
       const readout = !paintFocus && frame && frame.phase !== 'settled'
         ? pointerFocus(sectors, rotation, frame, paused) : undefined;
       if (readout?.index !== lastFocusIndex) {
@@ -173,14 +177,15 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
     }
 
     if (active?.status !== 'running' && active?.status !== 'stopping') {
-      render(active ? wheelFrame(active, performance.now()) : null);
+      const now = performance.now();
+      render(active ? wheelFrame(active, now) : null, now);
       return;
     }
 
     const movingSpin = active;
     function tick(now: number) {
       const frame = wheelFrame(movingSpin, now);
-      render(frame);
+      render(frame, now);
       if (frame.phase === 'settled') updateSpin(stopWheelSpin(movingSpin, now));
       else request = requestAnimationFrame(tick);
     }
@@ -262,7 +267,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
             <h2>候选一览</h2>
             <StageCandidates items={shownLayout.items} />
           </div>
-          {focused && <StageFocusPane ref={focusPane} />}
+          {focused && <StageFocusPane ref={focusPane} sectors={sectors} />}
         </aside>}
       </div>
       {audience && <div className="stage__exit-area" onClick={onExitAudience} aria-hidden="true" />}

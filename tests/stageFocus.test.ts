@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, expect, it } from 'vitest';
-import { focusNeighbors, pointerFocus } from '../src/app/StageFocusPane';
+import { focusPhase, focusRow, pointerFocus } from '../src/app/StageFocusPane';
 import { layoutWheel, sectorAtPointer, startWheelSpin, toggleWheelPause, wheelFrame, type WheelSpin } from '../src/app/wheelPerformance';
 
 const layout = layoutWheel([
@@ -21,18 +21,41 @@ function focusAt(spin: WheelSpin, now: number) {
 describe('指针聚焦窗', () => {
   it('待机沿真实指针定位；环绕顺序跳过零权重，保留同名项的原序号', () => {
     const current = pointerFocus(sectors, -sectors[0].center, null, false)!;
-    const { previous, next } = focusNeighbors(sectors, current);
+    const previous = focusRow(sectors, current.index, -1);
+    const next = focusRow(sectors, current.index, 1);
     expect([previous?.ordinal, current.ordinal, next?.ordinal]).toEqual([3, 1, 5]);
     expect([current.item.id, next?.item.id]).toEqual(['echo-a', 'echo-b']);
     expect(pointerFocus(sectors, -sectors[3].center, null, false)).toBe(next);
-    expect(focusNeighbors(sectors, next!)).toEqual({ previous: current, next: sectors[2] });
+    expect(focusRow(sectors, next!.index, -1)).toBe(current);
+    expect(focusRow(sectors, next!.index, 1)).toBe(sectors[2]);
   });
 
   it('一项或两项时不会重复展示同一项', () => {
     const single = layoutWheel(layout.items.slice(0, 1)).sectors;
-    expect(focusNeighbors(single, single[0])).toEqual({ previous: undefined, next: undefined });
+    expect(focusRow(single, 0, -1)).toBeUndefined();
+    expect(focusRow(single, 0, 1)).toBeUndefined();
     const pair = layoutWheel(layout.items.slice(0, 3)).sectors;
-    expect(focusNeighbors(pair, pair[1])).toEqual({ previous: undefined, next: pair[0] });
+    expect(focusRow(pair, 1, -1)).toBeUndefined();
+    expect(focusRow(pair, 1, 1)).toBe(pair[0]);
+  });
+
+  it('扇区内连续向上经过读数线，跨过首尾边界时同一候选不跳行', () => {
+    const start = sectors[0];
+    const end = sectors[sectors.length - 1];
+    const center = 720 - start.center;
+    expect(focusPhase(start, center)).toBeCloseTo(0);
+    expect(focusPhase(start, center - 10)).toBeLessThan(0);
+    expect(focusPhase(start, center + 10)).toBeGreaterThan(0);
+    expect(focusRow(sectors, start.index, 1)).toBe(end);
+    expect(1 - focusPhase(start, 720 - 1e-7)).toBeCloseTo(-focusPhase(end, 720 + 1e-7));
+  });
+
+  it('五行可见区按实际顺序跨圈，不重复或反转', () => {
+    const dense = layoutWheel(Array.from({ length: 57 }, (_, i) => ({ id: String(i), text: '港口' }))).sectors;
+    expect([-2, -1, 0, 1, 2].map(i => focusRow(dense, 0, i)?.ordinal)).toEqual([3, 2, 1, 57, 56]);
+    for (const sector of dense) {
+      expect(focusPhase(sector, -sector.center + 360 * 6)).toBeCloseTo(0);
+    }
   });
 
   it('高速和不可读减速阶段无候选；暂停、可读减速、停稳都只认实际指针', () => {

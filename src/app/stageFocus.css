@@ -3,60 +3,97 @@
 .stage-focus-pane {
   grid-area: 1 / 1;
   min-inline-size: 0;
-  block-size: min(100%, 10rem);
+  block-size: min(100%, 19rem);
   container: focus-pane / size;
+  position: relative;
 }
 
-.stage-focus-pane__rows {
+.stage-drum {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  color: var(--stage-ink);
+  mask-image: linear-gradient(transparent, black 18%, black 82%, transparent);
+}
+
+/* 读数带固定在盘心，刻度随同一行的文字通过它。 */
+.stage-drum::before, .stage-drum::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+}
+
+.stage-drum::before {
+  inset-inline: 1.75rem 0;
+  block-size: 22%;
+  border-radius: .5rem;
+  background: #e2efeb;
+}
+
+.stage-drum::after {
+  inset-inline-start: 0;
+  inline-size: 1.25rem;
+  block-size: 3px;
+  background: var(--stage-accent);
+  border-radius: 2px;
+}
+
+.stage-drum__row:not([hidden]) {
+  position: absolute;
+  inset: 50% 0 auto 0;
+  block-size: 24%;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: 3ch minmax(0, 1fr);
   align-items: center;
-  block-size: 100%;
-  gap: .375rem;
-  padding-inline: .75rem;
-  border-inline-start: 1px solid var(--stage-line);
-}
-
-.stage-focus-pane__neighbor {
-  overflow: hidden;
-  margin: 0;
-  color: var(--stage-muted);
-  font-size: .8125rem;
+  gap: .85em;
+  padding-inline: 2.375rem .625rem;
+  transform-origin: left center;
+  font-size: clamp(.875rem, min(6.4cqw, 8cqh), 1.45rem);
+  line-height: 1.22;
   font-variant-numeric: tabular-nums;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.stage-focus-pane__current {
-  display: grid;
-  gap: .25rem;
-  padding: .625rem .75rem;
-  border: 1px solid var(--stage-line);
-  border-radius: .75rem;
-  background: #edf2ef;
+.stage-drum__row::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inline-size: .85rem;
+  block-size: 1px;
+  background: var(--stage-muted);
+  box-shadow: -.35rem -6cqh var(--stage-line), -.35rem 6cqh var(--stage-line);
 }
 
-.stage .stage-focus-pane__current h2 {
-  color: var(--stage-accent);
-  font-size: .8125rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.35;
-}
-
-.stage-focus-pane__name {
+.stage-drum__row span { text-align: end; font-weight: 550; }
+.stage-drum__row strong {
   display: -webkit-box;
-  min-block-size: 2lh;
   overflow: hidden;
-  font-size: clamp(1rem, 6cqw, 1.25rem);
-  line-height: 1.3;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  font-weight: 600;
+}
+.stage-drum__row[aria-current] { color: var(--stage-accent); }
+.stage-drum__row[aria-current] strong { font-weight: 720; }
+.stage-drum__row > * {
+  opacity: calc(1 - .8 * var(--smear, 0));
 }
 
-@container focus-pane (height < 8rem) {
-  .stage-focus-pane__rows { grid-template-rows: minmax(0, 1fr); }
-  .stage-focus-pane__neighbor { display: none; }
+/* 高速时用同一行的真实字形做纵向重影，不让空白条替代文字。 */
+.stage-drum__row::after {
+  content: attr(data-trail);
+  position: absolute;
+  inset-inline: 2.375rem .625rem;
+  top: 50%;
+  transform: translateY(-50%) scaleY(1.35);
+  font-weight: 600;
+  white-space: pre;
+  overflow: hidden;
+  color: transparent;
+  text-shadow: 0 -5px 4px #10675f2b, 0 0 4px #10675f40, 0 5px 4px #10675f2b;
+  opacity: var(--smear, 0);
+}
+
+@container focus-pane (height < 13rem) {
+  .stage-drum__row strong { -webkit-line-clamp: 1; }
 }
