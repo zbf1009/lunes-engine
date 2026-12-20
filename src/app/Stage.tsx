@@ -20,7 +20,11 @@ type StageProps = {
   onExitAudience: () => void;
 };
 
-const colors = ['#eac990', '#bdd5cd', '#a6c7d4', '#ddad99', '#c5bfda', '#9db8a7'];
+// 青瓷春日 B′：按盘序交替冷暖色，颜色不表示权重。
+const colors = [
+  '#76aa9e', '#e6b498', '#91adc5', '#dfc588', '#b5a9c5', '#abc4a7',
+  '#d59a9a', '#86b6bf', '#d3b18d', '#9babc7', '#d6adbc', '#9ab59e',
+];
 
 function sectorPath(sector: WheelSector): string {
   if (sector.end - sector.start === 360) {

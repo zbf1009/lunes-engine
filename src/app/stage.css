@@ -123,7 +123,7 @@
 }
 
 .stage__labels {
-  fill: var(--stage-ink);
+  fill: #203532;
   font-weight: 650;
   white-space: pre;
   pointer-events: none;
