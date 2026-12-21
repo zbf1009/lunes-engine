@@ -6,6 +6,7 @@
 !/docs/design/
 /docs/design/*
 !/docs/design/wheel.md
+!/docs/design/motion.md
 /.scratch/
 
 # 依赖、构建与本地配置
