@@ -12,7 +12,7 @@ export type WheelSector = {
   sameName: boolean;
 };
 
-type WheelLayout = {
+export type WheelLayout = {
   items: readonly WheelItem[];
   sectors: readonly WheelSector[];
   nonProportional: boolean;
@@ -79,6 +79,8 @@ const pushMs = 180;
 const fastMs = 420;
 const spinMs = 4000;
 const coastMs = spinMs - fastMs;
+// 留一小部分行程做匀减速，避免高次幂在揭晓前几百毫秒看起来已经静止。
+const coastTail = .05;
 const peakSpeed = 6 * 360 / 1000; // 度/毫秒
 const fastTravel = peakSpeed * (fastMs - pushMs / 2);
 const reducedMs = 1000;
@@ -137,7 +139,8 @@ export function startWheelSpin(
   const nominalLanding = rotation + fastTravel + peakSpeed * coastMs / 5;
   const landing = nominalLanding + wrap(-sectorAngle - nominalLanding + 180) - 180;
   const coastTravel = (landing - rotation) - fastTravel;
-  const coastPower = peakSpeed * coastMs / coastTravel;
+  // 两段曲线叠加后的初速度仍等于高速段，结束时速度都为零。
+  const coastPower = (peakSpeed * coastMs / coastTravel - 2 * coastTail) / (1 - coastTail);
   return {
     status: 'running', startedAt: now,
     plan: { layout, target, start: rotation, landing, reducedMotion, coastTravel, coastPower },
@@ -156,7 +159,8 @@ function spinRotation(plan: SpinPlan, elapsed: number): number {
     return plan.start + peakSpeed * pushMs * t ** 3 * (1 - t / 2);
   }
   if (elapsed < fastMs) return plan.start + peakSpeed * (elapsed - pushMs / 2);
-  return plan.landing - plan.coastTravel * coastTimeLeft(elapsed) ** plan.coastPower;
+  const left = coastTimeLeft(elapsed);
+  return plan.landing - plan.coastTravel * ((1 - coastTail) * left ** plan.coastPower + coastTail * left ** 2);
 }
 
 function spinSpeed(plan: Extract<SpinPlan, { reducedMotion: false }>, elapsed: number): number {
@@ -165,7 +169,8 @@ function spinSpeed(plan: Extract<SpinPlan, { reducedMotion: false }>, elapsed: n
     return peakSpeed * t ** 2 * (3 - 2 * t);
   }
   if (elapsed < fastMs) return peakSpeed;
-  return peakSpeed * coastTimeLeft(elapsed) ** (plan.coastPower - 1);
+  const left = coastTimeLeft(elapsed);
+  return plan.coastTravel / coastMs * ((1 - coastTail) * plan.coastPower * left ** (plan.coastPower - 1) + 2 * coastTail * left);
 }
 
 export function stopWheelSpin(spin: WheelSpin, now: number): WheelSpin {

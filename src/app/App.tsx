@@ -1,14 +1,32 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { Disc3, Download, Ellipsis, FolderOpen, Library, Maximize, Plus, Save } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Project, Wheel, WheelItem } from '../core';
 import { Editor } from './Editor';
 import { Stage } from './Stage';
-import { WheelLibrary } from './WheelLibrary';
 import { useProject } from './useProject';
 import { newId, readWeight, wheelNumber } from './wheelEditing';
 import type { WeightInput } from './wheelEditing';
+
+const WheelLibrary = lazy(() => import('./WheelLibrary').then(({ WheelLibrary }) => ({ default: WheelLibrary })));
+
+class LibraryBoundary extends Component<{ children: ReactNode; onDismiss: () => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <div className="app-file-notice app-error" role="alert">
+      <span>盘库未能加载。请先保存工程，再重新载入页面。</span>
+      <button type="button" className="app-button" onClick={this.props.onDismiss}>关闭提示</button>
+    </div>;
+  }
+}
 
 const initialProject: Project = {
   version: 1,
@@ -33,7 +51,9 @@ export function App() {
   const [view, setView] = useState<'stage' | 'editor'>('stage');
   const [audience, setAudience] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [library, setLibrary] = useState(false);
+  const [library, setLibrary] = useState<'open' | 'closing'>();
+  const libraryButton = useRef<HTMLButtonElement>(null);
+  const restoreLibraryFocus = useRef(false);
   const [projectRevision, setProjectRevision] = useState(0);
   const [weightInputs, setWeightInputs] = useState<Map<string, WeightInput>>(() => new Map());
   const files = useRef<HTMLDivElement>(null);
@@ -77,6 +97,19 @@ export function App() {
     window.addEventListener('beforeunload', stopUnload);
     return () => window.removeEventListener('beforeunload', stopUnload);
   }, [busy, invalid]);
+
+  // 懒加载被取消或失败时还没有 Dialog，焦点由宿主归还。
+  useLayoutEffect(() => {
+    if (!library && restoreLibraryFocus.current) {
+      libraryButton.current?.focus();
+      restoreLibraryFocus.current = false;
+    }
+  }, [library]);
+
+  function dismissLoad() {
+    restoreLibraryFocus.current = true;
+    setLibrary(undefined);
+  }
 
   function editWheel(next: Wheel) {
     const wheels = project.wheels.slice();
@@ -138,7 +171,7 @@ export function App() {
 
   return (
     <div className={editing ? 'app-shell' : 'app-shell app-hosting'}>
-      {!audience && <header className="app-header">
+      {!audience && <header className="app-header" inert={library === 'open'}>
         <span className="app-brand"><Disc3 aria-hidden="true" />轮司 <span>Lunes</span></span>
         <nav className="app-nav" aria-label="工作区">
           <button type="button" className="app-button" aria-current={!editing ? 'page' : undefined}
@@ -148,7 +181,10 @@ export function App() {
         </nav>
         <div className="app-header-actions">
           <button type="button" className="app-button app-header-tool" aria-label="盘库" title="盘库"
-            disabled={blocked} onClick={() => setLibrary(true)}><Library aria-hidden="true" /><span>盘库</span></button>
+            ref={libraryButton} aria-haspopup="dialog" disabled={blocked} onClick={() => {
+              files.current?.hidePopover();
+              setLibrary('open');
+            }}><Library aria-hidden="true" /><span>盘库</span></button>
           <button type="button" className="app-button app-header-tool app-wide-file" aria-label="打开工程" title="打开工程"
             disabled={blocked} onClick={() => { void openFile(); }}><FolderOpen aria-hidden="true" /><span>打开</span></button>
           <button type="button" className="app-button app-header-tool app-wide-file" aria-label="保存工程" title="保存工程"
@@ -188,7 +224,7 @@ export function App() {
           {error && <button type="button" className="app-button" onClick={dismissError}>关闭</button>}
         </div>
       )}
-      <main className="app-main" inert={writing && !editing}>
+      <main className="app-main" inert={library === 'open' || (writing && !editing)}>
         {!editing && <div className="app-stage" key={projectRevision}>
           {wheel ? <Stage key={wheel.id} wheel={wheel} audience={audience} onBusyChange={setBusy} onExitAudience={exitAudience} /> : (
             <section className="app-empty" aria-labelledby="empty-title">
@@ -212,9 +248,20 @@ export function App() {
             }} onDiscardInvalid={discardInvalid} onBack={() => select(wheel.id, 'stage')} />
         )}
       </main>
-      {library && <WheelLibrary wheels={project.wheels} selectedId={wheel?.id} onClose={() => setLibrary(false)}
-        onSelect={(id) => select(id, 'stage')} onCreate={() => addWheel()} onCopy={addWheel}
-        onRename={(entry, title) => editWheel({ ...entry, title })} onDelete={deleteWheel} />}
+      {library && <LibraryBoundary onDismiss={dismissLoad}>
+        <Suspense fallback={<div className="app-file-notice" onKeyDown={(event) => {
+          if (event.key === 'Escape') dismissLoad();
+        }}>
+          <span role="status">正在加载盘库…</span>
+          <button type="button" className="app-button" autoFocus onClick={dismissLoad}>取消</button>
+        </div>}>
+          <WheelLibrary open={library === 'open'} returnFocus={libraryButton} wheels={project.wheels}
+            selectedId={wheel?.id} onClose={() => setLibrary('closing')}
+            onClosed={() => setLibrary((current) => current === 'closing' ? undefined : current)}
+            onSelect={(id) => select(id, 'stage')} onCreate={() => addWheel()} onCopy={addWheel}
+            onRename={(entry, title) => editWheel({ ...entry, title })} onDelete={deleteWheel} />
+        </Suspense>
+      </LibraryBoundary>}
     </div>
   );
 }

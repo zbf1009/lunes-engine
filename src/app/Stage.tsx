@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { Pause, Play, RotateCcw, Square } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Wheel } from '../core/index';
 import { StageCandidates, StageDetails } from './StageDetails';
 import { pointerFocus, StageFocusPane, type FocusPainter } from './StageFocusPane';
-import { chooseWheelLabels, labelRadius, labelSize, viewSize, wheelRadius as radius, type LabelMode } from './stageLabels';
 import {
-  layoutWheel, sectorAtPointer, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame, wheelPoint,
+  chooseWheelLabels, innerRadius, labelLineHeight, labelRadius, pointerRadius, viewSize, wheelRadius, type WheelLabels,
+} from './stageLabels';
+import { sectorColor, sectorPath } from './wheelArtwork';
+import {
+  layoutWheel, sectorAtPointer, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame,
   type WheelFrame, type WheelSector, type WheelSpin,
 } from './wheelPerformance';
 import './stage.css';
@@ -20,19 +23,15 @@ type StageProps = {
   onExitAudience: () => void;
 };
 
-// 青瓷春日 B′：按盘序交替冷暖色，颜色不表示权重。
-const colors = [
-  '#76aa9e', '#e6b498', '#91adc5', '#dfc588', '#b5a9c5', '#abc4a7',
-  '#d59a9a', '#86b6bf', '#d3b18d', '#9babc7', '#d6adbc', '#9ab59e',
-];
-
-function sectorPath(sector: WheelSector): string {
-  if (sector.end - sector.start === 360) {
-    return `M 0 ${-radius} A ${radius} ${radius} 0 1 1 0 ${radius} A ${radius} ${radius} 0 1 1 0 ${-radius} Z`;
-  }
-  const start = wheelPoint(sector.start, radius);
-  const end = wheelPoint(sector.end, radius);
-  return `M 0 0 L ${start.x} ${start.y} A ${radius} ${radius} 0 0 1 ${end.x} ${end.y} Z`;
+function label(sector: WheelSector, { mode, size }: WheelLabels) {
+  if (mode === 'none') return null;
+  const text = mode === 'numbers' ? String(sector.ordinal) : sector.item.text;
+  if (mode === 'radial') return <text transform={`translate(0 ${-labelRadius}) rotate(-90)`}>{text}</text>;
+  if (!text.includes('\n')) return <text y={-labelRadius}>{text}</text>;
+  const lines = text.split('\n');
+  return <text>{lines.map((line, i) => (
+    <tspan key={i} x={0} y={-labelRadius + (i - (lines.length - 1) / 2) * size * labelLineHeight}>{line}</tspan>
+  ))}</text>;
 }
 
 export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StageProps) {
@@ -46,17 +45,20 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
   const legendBox = useRef<HTMLElement>(null);
   const legendList = useRef<HTMLDivElement>(null);
   const [legendOverflows, setLegendOverflows] = useState(false);
-  const [labels, setLabels] = useState<{ mode: LabelMode; units: number }>({ mode: 'none', units: 0 });
+  const [labels, setLabels] = useState<WheelLabels>({ mode: 'none', size: 0 });
 
   const active = spin && (spin.status !== 'settled' || spin.plan.layout === layout) ? spin : null;
   const shownLayout = active?.plan.layout ?? layout;
   const sectors = shownLayout.sectors;
   const canSpin = sectors.length > 0;
   const restingRotation = canSpin ? -sectors[0].center : 0;
-  const paths = useMemo(() => sectors.map(sectorPath), [sectors]);
+  const count = sectors.length;
+  const path = useMemo(() => count ? sectorPath(count, innerRadius) : '', [count]);
+  const bud = useMemo(() => count ? sectorPath(count, 10) : '', [count]);
+  const stagger = 280 / Math.max(7, count - 1);
   const busy = active !== null && active.status !== 'settled';
   const stopping = active?.status === 'stopping';
-  const legend = canSpin && labels.mode !== 'names';
+  const legend = canSpin && (labels.mode === 'numbers' || labels.mode === 'none');
   const focused = legend && legendOverflows;
 
   useLayoutEffect(() => {
@@ -67,7 +69,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
       const height = box.getBoundingClientRect().height;
       setLegendOverflows(height > 0 && list.getBoundingClientRect().height > height);
     }
-    // The wheel row sizes the sidebar. Keep the list measurable even when it isn't shown.
+    // 切到聚焦窗后也保留图例尺寸，视口变大时可恢复完整图例。
     measureLegend();
     const observer = new ResizeObserver(measureLegend);
     observer.observe(box);
@@ -87,9 +89,9 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
       const width = svg.clientWidth;
       const family = getComputedStyle(svg).fontFamily;
       let previousSize = 0;
-      const mode = chooseWheelLabels(sectors, width, (text, size) => {
+      const next = chooseWheelLabels(sectors, width, (text, size) => {
         if (size !== previousSize) {
-          measure.font = `650 ${size}px ${family}`;
+          measure.font = `600 ${size}px ${family}`;
           previousSize = size;
         }
         const glyph = measure.measureText(text);
@@ -98,8 +100,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
           height: Math.max(size, 2 * Math.max(glyph.actualBoundingBoxAscent, glyph.actualBoundingBoxDescent)),
         };
       });
-      const units = mode === 'none' ? 0 : viewSize / width;
-      setLabels((previous) => previous.mode === mode && previous.units === units ? previous : { mode, units });
+      setLabels((previous) => previous.mode === next.mode && previous.size === next.size ? previous : next);
     };
     measureLabels();
     const observer = new ResizeObserver(measureLabels);
@@ -189,9 +190,13 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
     const movingSpin = active;
     function tick(now: number) {
       const frame = wheelFrame(movingSpin, now);
+      if (frame.phase === 'settled') {
+        // 终帧由已提交结果的布局效应绘制，避免盘面先停一帧，文字和勾边随后才到。
+        updateSpin(stopWheelSpin(movingSpin, now));
+        return;
+      }
       render(frame, now);
-      if (frame.phase === 'settled') updateSpin(stopWheelSpin(movingSpin, now));
-      else request = requestAnimationFrame(tick);
+      request = requestAnimationFrame(tick);
     }
 
     tick(performance.now());
@@ -211,35 +216,29 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
     <section className={audience ? 'stage stage--audience' : 'stage'} aria-label="转盘舞台">
       <header className="stage__heading">
         <h1>{wheelName}</h1>
-        {!audience && canSpin && <StageDetails items={shownLayout.items} nonProportional={shownLayout.nonProportional} />}
+        {!audience && canSpin && <StageDetails layout={shownLayout} probabilities />}
       </header>
       <div className={sceneClass}>
         <div className="stage__wheel">
-          <svg ref={face} viewBox="-220 -220 440 440" aria-hidden="true"
-            data-interactive={interactive ? '' : undefined} onClick={interactive ? operate : undefined}>
-            <g ref={rotor}>
-              {sectors.map((sector) => {
-                const shade = sector.index % colors.length;
-                const atSeam = sector.index > 0 && sector.index === sectors.length - 1 && shade === 0;
-                return <path key={sector.item.id} d={paths[sector.index]} fill={colors[atSeam ? 1 : shade]}
-                  className="stage__sector" strokeWidth={Math.min(1.5, 300 / sectors.length)} />;
-              })}
-              {result && <path className="stage__highlight" d={paths[result.index]} />}
-              {canSpin && labels.mode !== 'none' && <g className="stage__labels" fontSize={labelSize(labels.mode) * labels.units}>
-                {sectors.map(({ item, center, ordinal }) => (
-                  <text key={item.id} textAnchor="middle" dominantBaseline="central"
-                    transform={`rotate(${center - 90}) translate(${labelRadius})${center + restingRotation > 180 ? ' rotate(180)' : ''}`}>
-                    {labels.mode === 'names' ? item.text : ordinal}
-                  </text>
-                ))}
-              </g>}
+          <svg ref={face} viewBox={`${-viewSize / 2} ${-viewSize / 2} ${viewSize} ${viewSize}`} aria-hidden="true"
+            data-enter={canSpin && !active ? '' : undefined} data-interactive={interactive ? '' : undefined}
+            onClick={interactive ? operate : undefined}>
+            <g ref={rotor} fontSize={labels.size} className="stage__face" data-labels={labels.mode}
+              style={{ '--bud': `path("${bud}")` } as CSSProperties}>
+              {sectors.map((sector) => (
+                <g key={sector.item.id} transform={`rotate(${sector.center})`} className="stage__petal"
+                  data-muted={result && result !== sector ? '' : undefined}
+                  style={{ '--delay': `${sector.index * stagger}ms` } as CSSProperties}>
+                  <path className="stage__sector" d={path} fill={sectorColor(sector.index, count)} />
+                  {result === sector && <path className="stage__highlight" d={path} pathLength={1}
+                    strokeWidth={Math.min(2.5, 100 / count)} />}
+                  <g className="stage__label">{label(sector, labels)}</g>
+                </g>
+              ))}
             </g>
-            <circle className={canSpin ? 'stage__rim' : 'stage__rim stage__rim--empty'} r={radius} />
-            {canSpin && <>
-              <circle className="stage__hub" r="13" />
-              <circle className="stage__hub-center" r="3.5" />
-              <path className="stage__pointer" d="M -9 -218 H 9 Q 12 -218 10 -215 L 2 -198 Q 0 -194 -2 -198 L -10 -215 Q -12 -218 -9 -218 Z" />
-            </>}
+            {canSpin ? <path className="stage__pointer" d={`M0 -198V${-pointerRadius}`} pathLength={1}
+              strokeWidth={Math.min(5, 240 / count)} style={{ animationDelay: `${240 + (count - 1) * stagger}ms` }} />
+              : <circle className="stage__empty" r={wheelRadius} />}
           </svg>
         </div>
         <div className="stage__readout">
@@ -264,12 +263,12 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
               <Square size={15} aria-hidden="true" />停盘
             </button>}
           </>}
-          {canSpin && <StageDetails items={shownLayout.items} />}
+          {canSpin && (!audience || legend) && <StageDetails layout={shownLayout} />}
         </div>
         {legend && <aside ref={legendBox} className="stage__legend" aria-label={focused ? '指针聚焦窗' : '候选一览'}>
           <div ref={legendList} className="stage__legend-list" style={focused ? { visibility: 'hidden' } : undefined}>
             <h2>候选一览</h2>
-            <StageCandidates items={shownLayout.items} />
+            <StageCandidates sectors={sectors} />
           </div>
           {focused && <StageFocusPane ref={focusPane} sectors={sectors} />}
         </aside>}

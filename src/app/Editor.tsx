@@ -66,8 +66,8 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
       </label>
 
       <div className="app-editor-options">
-        <h2>转盘选项</h2>
-        <p id="weight-guide">权重留空按 1 计算，填 0 则保留该选项，但不会被抽中。</p>
+        <h2>转盘选项 <span>{items.length}</span></h2>
+        <p id="weight-guide">权重留空按 1 计算，填 0 则不参与抽取。选项文字可以手动换行。</p>
         {items.length > 0 && <div className="app-editor-cols app-editor-labels" aria-hidden="true">
           <span /> <span>选项文字</span> <span>权重</span> <span>实际概率</span> <span>操作</span>
         </div>}
@@ -76,6 +76,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
             const input = weightInputs.get(item.id);
             const inputInvalid = input?.valid === false;
             const row = index + 1;
+            const probability = analysis.ok ? analysis.probabilities[index] : undefined;
             return (
               <li className="app-editor-cols app-editor-row" key={item.id}>
                 <span className="app-editor-index" aria-hidden="true">{row}</span>
@@ -90,16 +91,20 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
                     }} />
                 </label>
                 <label className="app-editor-weight">
-                  <span className="app-visually-hidden">第 {row} 项权重</span>
+                  <span className="app-visually-hidden">第 {row} 项</span><span className="app-weight-label">权重</span>
                   <input className="app-input" inputMode="decimal" placeholder="1" autoComplete="off" spellCheck={false}
                     aria-invalid={inputInvalid || undefined}
-                    aria-describedby={inputInvalid ? 'weight-guide weight-error input-error' : 'weight-guide'}
+                    aria-describedby={inputInvalid ? `weight-guide weight-error-${row}` : 'weight-guide'}
                     value={input?.text ?? (item.weight === undefined ? '' : String(item.weight))}
                     onChange={(event) => onWeightChange(item.id, event.target.value)} />
+                  {inputInvalid && <span className="app-error" id={`weight-error-${row}`}>请填非负数或留空</span>}
                 </label>
                 <span className="app-editor-probability">
                   <span className="app-visually-hidden">第 {row} 项实际概率：</span>
-                  {analysis.ok ? formatProbability(analysis.probabilities[index]) : '—'}
+                  {probability !== undefined ? formatProbability(probability) : '—'}
+                  {probability !== undefined && <span className="app-editor-track" aria-hidden="true">
+                    <span style={{ transform: `scaleX(${probability})` }} />
+                  </span>}
                 </span>
                 <div className="app-editor-row-actions">
                   <button type="button" className="app-button app-icon" title="上移" aria-label={`上移第 ${row} 项`}
@@ -114,9 +119,9 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
           })}
         </ol>
         {!analysis.ok && <div className={invalid ? 'app-editor-note app-error' : 'app-editor-note'} role="status">
-          <p id="weight-error">{unavailable[analysis.reason]}</p>
+          {!invalid && <p>{unavailable[analysis.reason]}</p>}
           {invalid && <>
-            <p id="input-error">请输入非负有限数，例如 0、1.5 或 2e3，也可以留空。无效输入仅保留在当前编辑页。</p>
+            <p>请修正标出的权重，例如 0、1.5 或 2e3。无效输入仅保留在当前编辑页。</p>
             <button type="button" className="app-button app-button-outline" onClick={onDiscardInvalid}>放弃无效修改</button>
           </>}
         </div>}

@@ -2,44 +2,38 @@
 
 import { Info, List, X } from 'lucide-react';
 import { useId, useState, type KeyboardEvent } from 'react';
-import { analyze, type WheelItem } from '../core/index';
+import { analyze } from '../core/index';
+import { sectorColor } from './wheelArtwork';
+import type { WheelLayout, WheelSector } from './wheelPerformance';
 import { formatProbability } from './formatProbability';
 
-export function StageCandidates({ items, probabilities }: {
-  items: readonly WheelItem[];
-  probabilities?: readonly number[];
-}) {
+export function StageCandidates({ sectors }: { sectors: readonly WheelSector[] }) {
   return <ol className="stage__candidate-list" role="list">
-    {items.map((item, index) => {
-      const probability = probabilities?.[index];
-      if (probability === undefined && item.weight === 0) return null;
-      return <li key={item.id} value={index + 1}>
-        <span className="stage__candidate-ordinal">{index + 1}</span>
+    {sectors.map(({ item, index, ordinal }) => (
+      <li key={item.id} value={ordinal}>
+        <span className="stage__candidate-ordinal">
+          <span className="stage__swatch" style={{ backgroundColor: sectorColor(index, sectors.length) }} />{ordinal}
+        </span>
         <span className="stage__candidate-name">{item.text}</span>
-        {probability !== undefined && <span className="stage__candidate-probability">{formatProbability(probability)}</span>}
-      </li>;
-    })}
+      </li>
+    ))}
   </ol>;
 }
 
-export function StageDetails({ items, nonProportional }: {
-  items: readonly WheelItem[];
-  nonProportional?: boolean;
-}) {
+export function StageDetails({ layout, probabilities = false }: { layout: WheelLayout; probabilities?: boolean }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const probabilityDetails = nonProportional !== undefined;
-  const analysis = open && probabilityDetails ? analyze(items) : null;
-  const title = probabilityDetails ? '实际抽取概率' : '候选一览';
+  const analysis = open && probabilities ? analyze(layout.items) : null;
+  const title = probabilities ? '实际抽取概率' : '候选一览';
   function keepEscapeInPopover(event: KeyboardEvent) {
     if (open && event.key === 'Escape') event.stopPropagation();
   }
 
   return <>
-    <button type="button" className={`stage__quiet-button ${probabilityDetails ? 'stage__info' : 'stage__browse'}`}
-      popoverTarget={id} aria-label={probabilityDetails ? '查看盘面说明与实际抽取概率' : undefined}
+    <button type="button" className={`stage__quiet-button ${probabilities ? 'stage__info' : 'stage__browse'}`}
+      popoverTarget={id} aria-label={probabilities ? '查看盘面说明与实际抽取概率' : undefined}
       onKeyDown={keepEscapeInPopover}>
-      {probabilityDetails ? <Info size={19} aria-hidden="true" /> : <><List size={16} aria-hidden="true" />候选一览</>}
+      {probabilities ? <Info size={19} aria-hidden="true" /> : <><List size={16} aria-hidden="true" />候选一览</>}
     </button>
     <div id={id} className="stage__popover" popover="auto" role="dialog" aria-labelledby={`${id}-title`}
       onToggle={(event) => setOpen(event.newState === 'open')} onKeyDown={keepEscapeInPopover}>
@@ -48,10 +42,17 @@ export function StageDetails({ items, nonProportional }: {
         <button className="stage__quiet-button" type="button" aria-label={`关闭${title}`}
           popoverTarget={id} popoverTargetAction="hide"><X size={19} aria-hidden="true" /></button>
       </div>
-      {probabilityDetails && <p>
-        {nonProportional ? '扇区大小不代表概率。' : '可抽取的候选均分盘面。'}实际抽取机会由权重决定。
+      {probabilities && <p>
+        {layout.nonProportional ? '扇区大小不代表概率。' : '可抽取的候选均分盘面。'}实际抽取机会由权重决定。
       </p>}
-      {open && <StageCandidates items={items} probabilities={analysis?.ok ? analysis.probabilities : undefined} />}
+      {open && !probabilities && <StageCandidates sectors={layout.sectors} />}
+      {analysis?.ok && <ol className="stage__candidate-list" role="list">
+        {layout.items.map((item, index) => <li key={item.id}>
+          <span className="stage__candidate-ordinal">{index + 1}</span>
+          <span className="stage__candidate-name">{item.text}</span>
+          <span className="stage__candidate-probability">{formatProbability(analysis.probabilities[index])}</span>
+        </li>)}
+      </ol>}
     </div>
   </>;
 }

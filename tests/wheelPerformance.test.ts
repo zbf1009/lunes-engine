@@ -158,6 +158,9 @@ describe('转盘演出', () => {
       expect(elapsed).toBeLessThan(4500);
       expect(frame.result).toBe(frame.current);
       expect(wheelFrame(spin, 900)).toMatchObject({ phase: 'braking', readable: false });
+      // 普通手机上距盘心 120px 的外缘，揭晓前最后一小段仍应能看到移动。
+      const remaining = frame.rotation - wheelFrame(spin, 100 + elapsed - 400).rotation;
+      expect(remaining * Math.PI / 180 * 120).toBeGreaterThan(1);
       expect(wheelFrame(spin, 100 + elapsed - 10).rotation).toBeCloseTo(frame.rotation, 2);
       expect(wheelFrame(stopWheelSpin(spin, 100 + elapsed), 0)).toEqual(frame);
 
