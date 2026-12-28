@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { advanceFlow, type FlowCursor } from './flow.ts';
-export { flowProblem, startFlow, wheelNeedsTarget, type FlowCursor } from './flow.ts';
+export { advanceFlow, flowProblem, startFlow, wheelNeedsTarget, type FlowCursor } from './flow.ts';
 
 export type WheelItem = { id: string; text: string; weight?: number };
 export type Wheel = { id: string; title: string; items: WheelItem[] };
 export type Fact = { id: string; name: string; scope?: 'target' };
 export type Entity = { id: string; name: string };
 export type FlowStep =
-  | { id: string; kind: 'wheel'; wheelId: string }
+  | { id: string; kind: 'wheel'; wheelId: string; choose?: number }
   | { id: string; kind: 'call'; flowId: string; targetId?: string };
 export type Flow = { id: string; name: string; steps: FlowStep[] };
 export type Rule = { id: string; itemId: string } & (
   | { kind: 'result'; sourceWheelId: string; sourceItemId: string; mode: 'require' | 'exclude' }
   | { kind: 'fact'; factId: string; mode: 'require' | 'exclude' }
   | { kind: 'set'; factId: string; value: boolean }
+  | { kind: 'redraw'; factId: string; when: boolean; remove: boolean }
 );
 export type Project =
   | { version: 1; wheels: Wheel[]; facts?: never; rules?: never; entities?: never; flows?: never }
@@ -26,14 +26,16 @@ export type RunState = {
   facts: ReadonlySet<string>;
   entityFacts: ReadonlyMap<string, ReadonlySet<string>>;
 };
+type Redraw = { reason: string; remove: boolean };
 export type WheelPreview = {
   items: readonly WheelItem[];
   excluded: ReadonlyMap<string, string>;
+  redraw?: ReadonlyMap<string, Redraw>;
   targetId?: string;
 };
 
 type Unavailable = { ok: false; reason: 'empty' | 'invalid' | 'zero' };
-type WeightSummary = Unavailable | { ok: true; total: number; scale: number; lastPositive: WheelItem };
+type Weights = { ok: true; total: number; scale: number; lastPositive: WheelItem; positive: number };
 
 function isWeight(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -43,8 +45,9 @@ function weightOf(item: WheelItem): number {
   return item.weight === undefined ? 1 : item.weight;
 }
 
-function summarize(items: readonly WheelItem[]): WeightSummary {
+function summarize(items: readonly WheelItem[]): Weights | Unavailable {
   let total = 0;
+  let positive = 0;
   let lastPositive: WheelItem | undefined;
   let smallest = Infinity;
   for (const item of items) {
@@ -52,6 +55,7 @@ function summarize(items: readonly WheelItem[]): WeightSummary {
     if (!isWeight(weight)) return { ok: false, reason: 'invalid' };
     total += weight;
     if (weight > 0) {
+      positive++;
       lastPositive = item;
       smallest = Math.min(smallest, weight);
     }
@@ -66,7 +70,7 @@ function summarize(items: readonly WheelItem[]): WeightSummary {
   }
   // 若正权重区间可能被浮点舍入吞没，拒绝整次判定，避免排序决定可抽性。
   if (smallest / scale / total < Number.EPSILON) return { ok: false, reason: 'invalid' };
-  return { ok: true, total, scale, lastPositive };
+  return { ok: true, total, scale, lastPositive, positive };
 }
 
 export function analyze(items: readonly WheelItem[]): Unavailable | { ok: true; probabilities: number[] } {
@@ -81,12 +85,15 @@ export function analyze(items: readonly WheelItem[]): Unavailable | { ok: true; 
 }
 
 export function pick(items: readonly WheelItem[], point: number): WheelItem {
+  const summary = summarize(items);
+  if (!summary.ok) throw new RangeError(`转盘无法抽取：${summary.reason}`);
+  return pickWeighted(items, point, summary);
+}
+
+function pickWeighted(items: readonly WheelItem[], point: number, summary: Weights): WheelItem {
   if (!Number.isFinite(point) || point < 0 || point >= 1) {
     throw new RangeError('抽取输入必须在 [0, 1) 内');
   }
-  const summary = summarize(items);
-  if (!summary.ok) throw new RangeError(`转盘无法抽取：${summary.reason}`);
-
   const { scale, total, lastPositive } = summary;
   let cumulative = 0;
   for (const item of items) {
@@ -125,7 +132,9 @@ export function previewWheel(project: Project, wheel: Wheel, run: RunState, targ
   let wheels: Map<string, number> | undefined;
   let facts: Map<string, number> | undefined;
   const options = new Map<string, Map<string, number>>();
-  for (const rule of project.rules) {
+  let redraw: Map<string, Redraw> | undefined;
+  for (let index = 0; index < project.rules.length; index++) {
+    const rule = project.rules[index];
     if (!targets.has(rule.itemId)) continue;
     let reason: string;
     if (rule.kind !== 'result') {
@@ -141,8 +150,17 @@ export function previewWheel(project: Project, wheel: Wheel, run: RunState, targ
       } else {
         if (rule.kind === 'set') continue;
         const present = scoped ? run.entityFacts.get(targetId!)?.has(fact.id) ?? false : run.facts.has(fact.id);
-        if (present === (rule.mode === 'require')) continue;
         status = present ? '已成立' : '尚未成立';
+        if (rule.kind === 'redraw') {
+          if (present === rule.when) {
+            const action = rule.remove ? '本次移除后重抽' : '保留在原池重抽';
+            const reason = `第 ${index + 1} 条规则：第 ${i + 1} 条事实「${fact.name.trim() || '未命名事实'}」${status}，作废并${action}`;
+            redraw ??= new Map();
+            redraw.set(rule.itemId, { reason, remove: rule.remove });
+          }
+          continue;
+        }
+        if (present === (rule.mode === 'require')) continue;
       }
       reason = `第 ${i + 1} 条事实「${fact.name.trim() || '未命名事实'}」${status}`;
     } else {
@@ -167,17 +185,106 @@ export function previewWheel(project: Project, wheel: Wheel, run: RunState, targ
     excluded.set(rule.itemId, previous ? `${previous}；${reason}` : reason);
   }
   if (excluded.size) preview.items = wheel.items.filter((item) => !excluded.has(item.id));
+  if (redraw) preview.redraw = redraw;
   return preview;
 }
 
-export function resolveWheel(
-  project: Project, wheel: Wheel, run: RunState, preview: WheelPreview, point: number, targetId?: string,
-): { item: WheelItem; run: RunState } {
-  if (preview.targetId !== targetId) throw new RangeError('预览和结算的目标不同，请重新预览');
-  const item = pick(preview.items, point);
-  if (preview.items !== wheel.items && !wheel.items.some(option => option.id === item.id)) {
-    throw new RangeError('预览不属于当前转盘');
+export type Draw = Readonly<{
+  project: Project;
+  wheel: Wheel;
+  run: RunState;
+  preview: WheelPreview;
+  count: number;
+  options: readonly WheelItem[];
+}> & (
+  | { readonly status: 'ready'; readonly weights: Weights; readonly retries: number; problem?: never }
+  | { readonly status: 'waiting' | 'done'; problem?: never }
+  | { readonly status: 'blocked'; readonly problem: string }
+);
+
+function validChoose(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 2;
+}
+
+export function startDraw(project: Project, wheel: Wheel, run: RunState, targetId?: string, choose?: number): Draw {
+  if (choose !== undefined && (project.version !== 3 || !validChoose(choose))) {
+    throw new RangeError('只有版本 3 的工程可以抽取多项供选择，数量须为不小于 2 的安全整数');
   }
+  return prepare(project, wheel, run, previewWheel(project, wheel, run, targetId), choose ?? 1, []);
+}
+
+function prepare(
+  project: Project, wheel: Wheel, run: RunState, preview: WheelPreview, count: number, options: readonly WheelItem[],
+): Draw {
+  const weights = summarize(preview.items);
+  const needed = count - options.length;
+  if (weights.ok && weights.positive >= needed) {
+    return { project, wheel, run, preview, count, options, status: 'ready', weights, retries: 0 };
+  }
+  const problem = weights.ok ? `可抽取的选项数量不足：还需 ${needed} 项，只有 ${weights.positive} 项权重大于零`
+    : weights.reason === 'empty' ? '没有合法选项，请检查转盘选项和资格条件'
+    : weights.reason === 'zero' ? '合法选项的权重全为零，请调整权重'
+    : '权重无效或比例超出可判定的精度，请调整权重';
+  return { project, wheel, run, preview, count, options, status: 'blocked', problem };
+}
+
+function pickNext(items: readonly WheelItem[], weights: Weights, nextPoint: () => number): WheelItem {
+  return weights.positive === 1 ? weights.lastPositive : pickWeighted(items, nextPoint(), weights);
+}
+
+// 题外插盘只读取基础权重；随机输入由调用处单独提供，不进入主线判定或结算。
+export function drawAside(waiting: Draw, wheel: Wheel, nextPoint: () => number): WheelItem {
+  if (waiting.status !== 'waiting') throw new RangeError('只有等待选择时才能插盘');
+  const weights = summarize(wheel.items);
+  if (!weights.ok) throw new RangeError(`题外转盘无法抽取：${weights.reason}`);
+  return pickNext(wheel.items, weights, nextPoint);
+}
+
+// 移除或入选都严格缩小候选池。只有原池重抽可能无进展，单独限制连续次数。
+const maxRetries = 32;
+
+export function drawNext(draw: Draw, nextPoint: () => number): { item: WheelItem; draw: Draw; voidReason?: string } {
+  if (draw.status !== 'ready') throw new RangeError(draw.problem ?? '当前判定不能继续抽取');
+  const { project, wheel, run, preview, weights, count } = draw;
+  const item = pickNext(preview.items, weights, nextPoint);
+  const redraw = preview.redraw?.get(item.id);
+  let options = draw.options;
+  if (!redraw) {
+    if (count === 1) return { item, draw: settle(draw, item) };
+    options = [...options, item];
+    if (options.length === count) return { item, draw: { ...draw, status: 'waiting', options } };
+  } else if (!redraw.remove) {
+    const retries = draw.retries + 1;
+    // 抽到作废项后再检查死局，不因预知规则而跳过首次揭晓。
+    const rules = preview.redraw!;
+    const stuck = retries === 1 && rules.size >= weights.positive && preview.items.every(entry =>
+      weightOf(entry) === 0 || rules.get(entry.id)?.remove === false);
+    if (stuck || retries >= maxRetries) {
+      const cause = stuck ? '所有可抽取的选项都必定作废且不移除' : `连续 ${retries} 次原池重抽均作废`;
+      const problem = `${cause}，已停止重抽。选项「${item.text.trim() || '空白选项'}」的${redraw.reason}`;
+      return { item, voidReason: redraw.reason, draw: { ...draw, status: 'blocked', problem } };
+    }
+    return { item, voidReason: redraw.reason, draw: { ...draw, retries } };
+  }
+
+  const remaining: WheelPreview = {
+    ...preview, items: preview.items.filter(entry => entry.id !== item.id),
+    excluded: new Map(preview.excluded).set(item.id, redraw?.reason ?? '本次已经入选'),
+  };
+  const next = prepare(project, wheel, run, remaining, count, options);
+  return redraw ? { item, draw: next, voidReason: redraw.reason } : { item, draw: next };
+}
+
+export function answerDraw(draw: Draw, itemId: string): Draw {
+  if (draw.status !== 'waiting') throw new RangeError('当前判定不在等待选择');
+  const item = draw.options.find(option => option.id === itemId);
+  if (!item) throw new RangeError('请选择本次入选的选项');
+  return settle(draw, item);
+}
+
+function settle(draw: Draw, item: WheelItem): Draw {
+  const { project, wheel, run, preview, count, options } = draw;
+  const { targetId } = preview;
   const results = run.results.get(wheel.id) === item.id ? run.results : new Map(run.results).set(wheel.id, item.id);
   // 重新抽取只覆盖该盘的结果；事实只由命中选项的写入规则改变。
   let facts: Set<string> | undefined;
@@ -208,16 +315,7 @@ export function resolveWheel(
     else updated.delete(targetId!);
     entityFacts = updated;
   }
-  return { item, run: { results, facts: facts ?? run.facts, entityFacts } };
-}
-
-export function drawFlowStep(
-  project: Project, cursor: FlowCursor, run: RunState, preview: WheelPreview, point: number,
-): { item: WheelItem; run: RunState; next: FlowCursor | null } {
-  const wheel = project.wheels.find(entry => entry.id === cursor.wheelId);
-  if (!wheel) throw new RangeError(`流程「${cursor.flowId}」第 ${cursor.stepIndex + 1} 步找不到转盘：${cursor.wheelId}`);
-  const result = resolveWheel(project, wheel, run, preview, point, cursor.targetId);
-  return { ...result, next: advanceFlow(cursor) };
+  return { project, wheel, preview, count, options, status: 'done', run: { results, facts: facts ?? run.facts, entityFacts } };
 }
 
 const projectFields = ['version', 'wheels'];
@@ -229,11 +327,12 @@ const itemFields = ['id', 'text', 'weight'];
 const namedFields = ['id', 'name'];
 const factFields = [...namedFields, 'scope'];
 const flowFields = [...namedFields, 'steps'];
-const wheelStepFields = ['id', 'kind', 'wheelId'];
+const wheelStepFields = ['id', 'kind', 'wheelId', 'choose'];
 const callStepFields = ['id', 'kind', 'flowId', 'targetId'];
 const resultRuleFields = ['id', 'itemId', 'kind', 'sourceWheelId', 'sourceItemId', 'mode'];
 const factRuleFields = ['id', 'itemId', 'kind', 'factId', 'mode'];
 const setRuleFields = ['id', 'itemId', 'kind', 'factId', 'value'];
+const redrawRuleFields = ['id', 'itemId', 'kind', 'factId', 'when', 'remove'];
 
 function requireFields(data: object, path: string, fields: readonly string[]) {
   const unknownField = Object.keys(data).find((key) => !fields.includes(key));
@@ -259,10 +358,11 @@ function requireId(id: unknown, used: ReadonlySet<string> | ReadonlyMap<string, 
   return id;
 }
 
-function parseRules(data: unknown, owners: ReadonlyMap<string, string>, factIds: ReadonlySet<string>): Rule[] {
+function parseRules(data: unknown, owners: ReadonlyMap<string, string>, factIds: ReadonlySet<string>, version: 2 | 3): Rule[] {
   const rules: Rule[] = [];
   const ruleIds = new Set<string>();
   const writes = new Map<string, Set<string>>();
+  const redraws = new Set<string>();
   for (const entry of requireList(data, 'rules')) {
     const path = `rules[${rules.length}]`;
     const rule = requireRecord(entry, path);
@@ -270,8 +370,16 @@ function parseRules(data: unknown, owners: ReadonlyMap<string, string>, factIds:
     ruleIds.add(id);
     const { itemId, kind, factId, value, mode, sourceWheelId, sourceItemId } = rule;
     if (typeof itemId !== 'string' || !owners.has(itemId)) throw new TypeError(`${path}.itemId 未指向已有选项`);
-    if (kind !== 'result' && kind !== 'fact' && kind !== 'set') throw new TypeError(`${path}.kind 不支持此规则类型`);
-    if (kind === 'set') {
+    if (kind === 'redraw' && version === 3) {
+      requireFields(rule, path, redrawRuleFields);
+      if (typeof factId !== 'string' || !factIds.has(factId)) throw new TypeError(`${path}.factId 未指向已有事实`);
+      const { when, remove } = rule;
+      if (typeof when !== 'boolean') throw new TypeError(`${path}.when 必须是布尔值`);
+      if (typeof remove !== 'boolean') throw new TypeError(`${path}.remove 必须是布尔值`);
+      if (redraws.has(itemId)) throw new TypeError(`${path} 同一选项不能重复指定作废重抽规则`);
+      redraws.add(itemId);
+      rules.push({ id, itemId, kind, factId, when, remove });
+    } else if (kind === 'set') {
       requireFields(rule, path, setRuleFields);
       if (typeof factId !== 'string' || !factIds.has(factId)) throw new TypeError(`${path}.factId 未指向已有事实`);
       if (typeof value !== 'boolean') throw new TypeError(`${path}.value 必须是布尔值`);
@@ -281,6 +389,7 @@ function parseRules(data: unknown, owners: ReadonlyMap<string, string>, factIds:
       writes.set(itemId, written);
       rules.push({ id, itemId, kind, factId, value });
     } else {
+      if (kind !== 'result' && kind !== 'fact') throw new TypeError(`${path}.kind 不支持此规则类型`);
       if (mode !== 'require' && mode !== 'exclude') throw new TypeError(`${path}.mode 必须是 require 或 exclude`);
       if (kind === 'fact') {
         requireFields(rule, path, factRuleFields);
@@ -331,7 +440,13 @@ function parseFlows(data: unknown, wheels: ReadonlySet<string>, entities: Readon
       const kind = step.kind;
       if (kind === 'wheel') {
         requireFields(step, path, wheelStepFields);
-        parsed.push({ id: stepId, kind, wheelId: reference(step.wheelId, wheels, `${path}.wheelId`, '转盘') });
+        const wheelId = reference(step.wheelId, wheels, `${path}.wheelId`, '转盘');
+        const draw: FlowStep = { id: stepId, kind, wheelId };
+        if (Object.hasOwn(step, 'choose')) {
+          if (!validChoose(step.choose)) throw new TypeError(`${path}.choose 必须是不小于 2 的安全整数`);
+          draw.choose = step.choose;
+        }
+        parsed.push(draw);
       } else if (kind === 'call') {
         requireFields(step, path, callStepFields);
         const flowId = reference(step.flowId, flowIds, `${path}.flowId`, '流程');
@@ -399,7 +514,7 @@ export function parseProject(data: unknown): Project {
       facts.push({ id, name });
     }
   }
-  const rules = parseRules(project.rules, owners, factIds);
+  const rules = parseRules(project.rules, owners, factIds, version);
   if (version === 2) return { version, wheels, facts, rules };
 
   const entities: Entity[] = [];

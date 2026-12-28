@@ -3,6 +3,7 @@
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flowProblem, type Flow, type FlowStep, type Project, type RunState } from '../core';
+import { readChoiceCount } from './ruleEditing';
 import { entityLabel, TargetSelect } from './TargetSelect';
 import { newId, wheelNumber, wheelTitle } from './wheelEditing';
 import './flowEditor.css';
@@ -43,6 +44,33 @@ function callSites(flows: Flow[], selectedId?: string) {
   return { callers, targets };
 }
 
+function ChoiceCount({ row, count, onChange }: { row: number; count: number; onChange: (count: number) => void }) {
+  const [draft, setDraft] = useState<string>();
+  const next = draft === undefined ? count : readChoiceCount(draft);
+  const invalid = next === undefined;
+  return <>
+    <label className="flow-field flow-count">
+      <span>抽取数量</span>
+      <input className="app-input" inputMode="numeric" autoComplete="off" aria-label={`第 ${row} 步抽取数量`}
+        aria-invalid={invalid || undefined} aria-describedby={`choice-note-${row}`} value={draft ?? count}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
+          if (event.key === 'Escape') setDraft(undefined);
+        }}
+        onBlur={() => {
+          // 整次输入有效才提交，避免把无效小数或超大整数的前几位写回工程。
+          if (next !== undefined && next !== count) onChange(next);
+          setDraft(undefined);
+        }} />
+    </label>
+    <span className={`flow-choice-note${invalid ? ' app-error' : ''}`} role="status" id={`choice-note-${row}`}>
+      {invalid ? `请输入 2 到 ${Number.MAX_SAFE_INTEGER} 之间的整数。离开输入框将恢复为 ${count}。`
+        : '不放回抽取，选定后只结算其中一项。'}
+    </span>
+  </>;
+}
+
 function FlowSteps({ flow, project, onChange }: {
   flow: Flow;
   project: FlowProject;
@@ -78,16 +106,33 @@ function FlowSteps({ flow, project, onChange }: {
         const row = i + 1;
         return <li key={step.id} className="flow-step app-editor-row">
           <span className="app-editor-index" aria-hidden="true">{row}</span>
-          {step.kind === 'wheel' ? <label className="flow-field">
-            <span>转盘</span>
-            <select className="app-input" aria-label={`第 ${row} 步转盘`} value={step.wheelId} autoFocus={addedId === step.id}
-              onChange={(event) => change(i, { ...step, wheelId: event.target.value })}>
-              <option value="">{wheels.length ? '选择转盘' : '待补，请先在盘库新建转盘'}</option>
-              {wheels.map((wheel, j) => <option key={wheel.id} value={wheel.id}>
-                {wheelTitle(wheel)} · {wheelNumber(wheel, j)}
-              </option>)}
-            </select>
-          </label> : <>
+          {step.kind === 'wheel' ? <>
+            <label className="flow-field">
+              <span>转盘</span>
+              <select className="app-input" aria-label={`第 ${row} 步转盘`} value={step.wheelId} autoFocus={addedId === step.id}
+                onChange={(event) => change(i, { ...step, wheelId: event.target.value })}>
+                <option value="">{wheels.length ? '选择转盘' : '待补，请先在盘库新建转盘'}</option>
+                {wheels.map((wheel, j) => <option key={wheel.id} value={wheel.id}>
+                  {wheelTitle(wheel)} · {wheelNumber(wheel, j)}
+                </option>)}
+              </select>
+            </label>
+            <label className="flow-field flow-mode">
+              <span>抽取方式</span>
+              <select className="app-input" aria-label={`第 ${row} 步抽取方式`} value={step.choose === undefined ? 'single' : 'choose'}
+                onChange={(event) => {
+                  const next = { ...step };
+                  if (event.target.value === 'choose') next.choose = 3;
+                  else delete next.choose;
+                  change(i, next);
+                }}>
+                <option value="single">普通单抽</option>
+                <option value="choose">不放回抽 N 选一</option>
+              </select>
+            </label>
+            {step.choose !== undefined && <ChoiceCount row={row} count={step.choose}
+              onChange={(choose) => change(i, { ...step, choose })} />}
+          </> : <>
             <label className="flow-field">
               <span>调用流程</span>
               <select className="app-input" aria-label={`第 ${row} 步调用流程`} value={step.flowId} autoFocus={addedId === step.id}

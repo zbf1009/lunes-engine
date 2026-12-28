@@ -20,10 +20,9 @@ type StageProps = {
   wheel: Wheel;
   preview: WheelPreview;
   onDraw: () => WheelItem;
-  afterDraw?: { label: string; action: () => void };
+  afterDraw?: { label: string; outcome?: string; action?: () => void };
   audience: boolean;
   onBusyChange: (busy: boolean) => void;
-  onExitAudience: () => void;
 };
 
 function label(sector: WheelSector, { mode, size }: WheelLabels) {
@@ -37,7 +36,7 @@ function label(sector: WheelSector, { mode, size }: WheelLabels) {
   ))}</text>;
 }
 
-export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChange, onExitAudience }: StageProps) {
+export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChange }: StageProps) {
   const [spin, setSpin] = useState<WheelSpin | null>(null);
   const currentSpin = useRef<WheelSpin | null>(null);
   const face = useRef<SVGSVGElement>(null);
@@ -49,10 +48,10 @@ export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChang
   const [legendOverflows, setLegendOverflows] = useState(false);
   const [labels, setLabels] = useState<WheelLabels>({ mode: 'none', size: 0 });
 
-  // 起转时已结算。停稳后盘面仍保留本次快照，主持说明和下一抽才使用新资格。
+  // 判定在起转时完成。停稳后仍展示本次快照，下一抽使用新资格。
   const active = spin && (spin.status !== 'settled' || spin.plan.layout.items === wheel.items) ? spin : null;
   const busy = active !== null && active.status !== 'settled';
-  const playingLayout = active && (busy || afterDraw) ? active.plan.layout : null;
+  const playingLayout = active && (busy || afterDraw?.action) ? active.plan.layout : null;
   const layout = useMemo(() => playingLayout ?? layoutWheel(wheel.items, preview), [playingLayout, wheel.items, preview]);
   const shownLayout = active?.plan.layout ?? layout;
   const sectors = shownLayout.sectors;
@@ -132,7 +131,7 @@ export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChang
       updateSpin(toggleWheelPause(previous, now));
       return;
     }
-    if (afterDraw) return afterDraw.action();
+    if (afterDraw?.action) return afterDraw.action();
     if (!canSpin) return;
     const rotation = previous?.plan.layout.items === layout.items ? previous.rotation : restingRotation;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -223,7 +222,7 @@ export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChang
     <section className={audience ? 'stage stage--audience' : 'stage'} aria-label="转盘舞台">
       <header className="stage__heading">
         <h1>{wheelName}</h1>
-        {!audience && layout.items.length > 0 && <StageDetails layout={layout} probabilities next={!!result && !afterDraw} />}
+        {!audience && layout.items.length > 0 && <StageDetails layout={layout} probabilities next={!!result && !afterDraw?.action} />}
       </header>
       <div className={sceneClass}>
         <div className="stage__wheel">
@@ -252,7 +251,7 @@ export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChang
           <p ref={focus} className="stage__focus" />
           <div role="status" aria-atomic="true">
             {result && <div className="stage__result" tabIndex={0}>
-              <span>抽中{result.sameName || legend ? ` · 第 ${result.ordinal} 项` : ''}</span>
+              <span>{afterDraw?.outcome ?? '抽中'}{result.sameName || legend ? ` · 第 ${result.ordinal} 项` : ''}</span>
               <strong>{result.item.text}</strong>
             </div>}
             {!count && <p className="stage__unavailable">
@@ -281,7 +280,6 @@ export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChang
           {focused && <StageFocusPane ref={focusPane} sectors={sectors} />}
         </aside>}
       </div>
-      {audience && <div className="stage__exit-area" onClick={onExitAudience} aria-hidden="true" />}
     </section>
   );
 }

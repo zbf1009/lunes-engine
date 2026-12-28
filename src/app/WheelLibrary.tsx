@@ -11,7 +11,7 @@ import './library.css';
 
 const batchSize = 40;
 
-interface WheelLibraryProps {
+export interface WheelLibraryProps {
   open: boolean;
   returnFocus: RefObject<HTMLButtonElement | null>;
   wheels: readonly Wheel[];
@@ -19,10 +19,12 @@ interface WheelLibraryProps {
   onClose: () => void;
   onClosed: () => void;
   onSelect: (id: string) => void;
-  onCreate: () => void;
-  onCopy: (wheel: Wheel) => void;
-  onRename: (wheel: Wheel, title: string) => void;
-  onDelete: (wheel: Wheel) => boolean;
+  edit?: {
+    onCreate: () => void;
+    onCopy: (wheel: Wheel) => void;
+    onRename: (wheel: Wheel, title: string) => void;
+    onDelete: (wheel: Wheel) => boolean;
+  };
 }
 
 // 菜单挂载的首帧就接管键盘，避免快速按 Enter 激活下方的转盘行。
@@ -34,8 +36,7 @@ function getRow(target: EventTarget | null) {
   return target instanceof Element ? target.closest<HTMLElement>('[data-library-wheel]') : null;
 }
 
-export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, onClosed, onSelect,
-  onCreate, onCopy, onRename, onDelete }: WheelLibraryProps) {
+export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, onClosed, onSelect, edit }: WheelLibraryProps) {
   const searchInput = useRef<HTMLInputElement>(null);
   const renameInput = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -85,14 +86,57 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
   }
 
   function remove(wheel: Wheel) {
-    if (!onDelete(wheel)) return;
+    if (!edit?.onDelete(wheel)) return;
     menuFocus.current = searchInput.current;
     searchInput.current?.focus();
   }
 
+  const entries = rows.map(({ wheel, index }) => {
+    const label = wheelTitle(wheel);
+    const number = wheelNumber(wheel, index);
+    const preview = wheel.items.slice(0, 3).map((item) => item.text.trim() || '空白选项').join('、');
+    return <li key={wheel.id} className="app-library-row" data-library-wheel={wheel.id}
+      data-selected={wheel.id === selectedId}>
+      {edit && renaming?.id === wheel.id ? (
+        <form className="app-library-rename" onSubmit={(event) => {
+          event.preventDefault();
+          edit.onRename(wheel, renaming.title);
+          finishRename(wheel.id);
+        }}>
+          <input ref={renameInput} className="app-input" autoFocus aria-label={`重命名 ${label}（${number}）`}
+            value={renaming.title} onChange={(event) => setRenaming({ ...renaming, title: event.target.value })} />
+          <button type="submit" className="app-button app-button-primary">改名</button>
+          <button type="button" className="app-button" onClick={() => finishRename(wheel.id)}>取消</button>
+        </form>
+      ) : <>
+        <button type="button" className="app-library-choice"
+          aria-current={wheel.id === selectedId || undefined}
+          aria-label={`选用 ${label}（${number}）`}
+          onClick={() => leave(() => onSelect(wheel.id))}>
+          <span className="app-library-title">
+            <span className="app-library-name">{label}</span>
+            {wheel.id === selectedId && <Check aria-hidden="true" />}
+          </span>
+          <span className="app-library-preview" title={preview}>
+            {number} · {wheel.items.length} 项{preview ? ` · ${preview}` : ''}
+          </span>
+        </button>
+        {edit && <div className="app-library-actions">
+          <button type="button" className="app-button app-icon" title="复制" aria-label={`复制 ${label}（${number}）`}
+            onClick={() => leave(() => edit.onCopy(wheel))}><Copy aria-hidden="true" /></button>
+          <button type="button" className="app-button app-icon" data-library-rename-button
+            title="改名" aria-label={`改名 ${label}（${number}）`}
+            onClick={() => beginRename(wheel)}><Pencil aria-hidden="true" /></button>
+          <button type="button" className="app-button app-icon app-danger" title="删除" aria-label={`删除 ${label}（${number}）`}
+            onClick={() => remove(wheel)}><Trash2 aria-hidden="true" /></button>
+        </div>}
+      </>}
+    </li>;
+  });
+
   return <Dialog.Root open={open} onOpenChange={(next, details) => {
     if (next) return;
-    if (details.reason === 'escape-key' && renaming) {
+    if (details.reason === 'escape-key' && edit && renaming) {
       details.cancel();
       details.event.preventDefault();
       finishRename(renaming.id);
@@ -104,7 +148,7 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
       <div className="app-library-panel">
         <header className="app-library-heading">
           <div>
-            <Dialog.Title id="library-title">盘库</Dialog.Title>
+            <Dialog.Title id="library-title">{edit ? '盘库' : '选择题外盘'}</Dialog.Title>
             <Dialog.Description role="status">{search ? `匹配 ${matches} / ${wheels.length} 个转盘` : `${wheels.length} 个转盘`}</Dialog.Description>
           </div>
           <Dialog.Close className="app-button app-icon" title="关闭盘库" aria-label="关闭盘库">
@@ -122,14 +166,14 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
                 setRenaming(undefined);
               }} />
           </label>
-          <button type="button" className="app-button app-button-primary" onClick={() => leave(onCreate)}>
+          {edit && <button type="button" className="app-button app-button-primary" onClick={() => leave(edit.onCreate)}>
             <Plus aria-hidden="true" /> 新建
-          </button>
+          </button>}
         </div>
         <div className="app-library-results">
           {rows.length === 0 ? <p className="app-library-empty" role="status">
-            {wheels.length ? '没有匹配的转盘，换个关键词试试。' : '盘库还是空的。新建转盘即可开始。'}
-          </p> : <ContextMenu.Root onOpenChange={(next, details) => {
+            {wheels.length ? '没有匹配的转盘，换个关键词试试。' : edit ? '盘库还是空的。新建转盘即可开始。' : '盘库还是空的。'}
+          </p> : !edit ? <ul className="app-library-list">{entries}</ul> : <ContextMenu.Root onOpenChange={(next, details) => {
             if (!next) return;
             const row = getRow(details.event.target);
             const entry = rows.find(({ wheel }) => wheel.id === row?.dataset.libraryWheel);
@@ -159,48 +203,7 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
                 bubbles: true, cancelable: true, button: 2, clientX: left, clientY: bottom,
               }));
             }}>
-            {rows.map(({ wheel, index }) => {
-              const label = wheelTitle(wheel);
-              const number = wheelNumber(wheel, index);
-              const preview = wheel.items.slice(0, 3).map((item) => item.text.trim() || '空白选项').join('、');
-              return <li key={wheel.id} className="app-library-row" data-library-wheel={wheel.id}
-                data-selected={wheel.id === selectedId}>
-                {renaming?.id === wheel.id ? (
-                  <form className="app-library-rename" onSubmit={(event) => {
-                    event.preventDefault();
-                    onRename(wheel, renaming.title);
-                    finishRename(wheel.id);
-                  }}>
-                    <input ref={renameInput} className="app-input" autoFocus aria-label={`重命名 ${label}（${number}）`}
-                      value={renaming.title} onChange={(event) => setRenaming({ ...renaming, title: event.target.value })} />
-                    <button type="submit" className="app-button app-button-primary">改名</button>
-                    <button type="button" className="app-button" onClick={() => finishRename(wheel.id)}>取消</button>
-                  </form>
-                ) : <>
-                  <button type="button" className="app-library-choice"
-                    aria-current={wheel.id === selectedId || undefined}
-                    aria-label={`选用 ${label}（${number}）`}
-                    onClick={() => leave(() => onSelect(wheel.id))}>
-                    <span className="app-library-title">
-                      <span className="app-library-name">{label}</span>
-                      {wheel.id === selectedId && <Check aria-hidden="true" />}
-                    </span>
-                    <span className="app-library-preview" title={preview}>
-                      {number} · {wheel.items.length} 项{preview ? ` · ${preview}` : ''}
-                    </span>
-                  </button>
-                  <div className="app-library-actions">
-                    <button type="button" className="app-button app-icon" title="复制" aria-label={`复制 ${label}（${number}）`}
-                      onClick={() => leave(() => onCopy(wheel))}><Copy aria-hidden="true" /></button>
-                    <button type="button" className="app-button app-icon" data-library-rename-button
-                      title="改名" aria-label={`改名 ${label}（${number}）`}
-                      onClick={() => beginRename(wheel)}><Pencil aria-hidden="true" /></button>
-                    <button type="button" className="app-button app-icon app-danger" title="删除" aria-label={`删除 ${label}（${number}）`}
-                      onClick={() => remove(wheel)}><Trash2 aria-hidden="true" /></button>
-                  </div>
-                </>}
-              </li>;
-            })}
+            {entries}
           </ContextMenu.Trigger>
           <ContextMenu.Portal className="app-library-menu-portal">
             <ContextMenu.Positioner collisionPadding={8}>
@@ -210,7 +213,7 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
                 <ContextMenu.Item className="app-library-menu-item" onClick={() => leave(() => onSelect(menuRow.wheel.id))}>
                   <Check aria-hidden="true" /> 选用
                 </ContextMenu.Item>
-                <ContextMenu.Item className="app-library-menu-item" onClick={() => leave(() => onCopy(menuRow.wheel))}>
+                <ContextMenu.Item className="app-library-menu-item" onClick={() => leave(() => edit.onCopy(menuRow.wheel))}>
                   <Copy aria-hidden="true" /> 复制
                 </ContextMenu.Item>
                 <ContextMenu.Item className="app-library-menu-item" onClick={() => {
