@@ -1,19 +1,36 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { advanceFlow, type FlowCursor } from './flow.ts';
+export { flowProblem, startFlow, wheelNeedsTarget, type FlowCursor } from './flow.ts';
+
 export type WheelItem = { id: string; text: string; weight?: number };
 export type Wheel = { id: string; title: string; items: WheelItem[] };
-export type Fact = { id: string; name: string };
+export type Fact = { id: string; name: string; scope?: 'target' };
+export type Entity = { id: string; name: string };
+export type FlowStep =
+  | { id: string; kind: 'wheel'; wheelId: string }
+  | { id: string; kind: 'call'; flowId: string; targetId?: string };
+export type Flow = { id: string; name: string; steps: FlowStep[] };
 export type Rule = { id: string; itemId: string } & (
   | { kind: 'result'; sourceWheelId: string; sourceItemId: string; mode: 'require' | 'exclude' }
   | { kind: 'fact'; factId: string; mode: 'require' | 'exclude' }
   | { kind: 'set'; factId: string; value: boolean }
 );
 export type Project =
-  | { version: 1; wheels: Wheel[]; facts?: never; rules?: never }
-  | { version: 2; wheels: Wheel[]; facts: Fact[]; rules: Rule[] };
+  | { version: 1; wheels: Wheel[]; facts?: never; rules?: never; entities?: never; flows?: never }
+  | { version: 2; wheels: Wheel[]; facts: Fact[]; rules: Rule[]; entities?: never; flows?: never }
+  | { version: 3; wheels: Wheel[]; facts: Fact[]; rules: Rule[]; entities: Entity[]; flows: Flow[] };
 
-export type RunState = { results: ReadonlyMap<string, string>; facts: ReadonlySet<string> };
-export type WheelPreview = { items: readonly WheelItem[]; excluded: ReadonlyMap<string, string> };
+export type RunState = {
+  results: ReadonlyMap<string, string>;
+  facts: ReadonlySet<string>;
+  entityFacts: ReadonlyMap<string, ReadonlySet<string>>;
+};
+export type WheelPreview = {
+  items: readonly WheelItem[];
+  excluded: ReadonlyMap<string, string>;
+  targetId?: string;
+};
 
 type Unavailable = { ok: false; reason: 'empty' | 'invalid' | 'zero' };
 type WeightSummary = Unavailable | { ok: true; total: number; scale: number; lastPositive: WheelItem };
@@ -84,7 +101,7 @@ export function pick(items: readonly WheelItem[], point: number): WheelItem {
 }
 
 export function createRun(): RunState {
-  return { results: new Map(), facts: new Set() };
+  return { results: new Map(), facts: new Set(), entityFacts: new Map() };
 }
 
 function positions(entries: readonly { id: string }[]) {
@@ -93,26 +110,41 @@ function positions(entries: readonly { id: string }[]) {
   return index;
 }
 
-export function previewWheel(project: Project, wheel: Wheel, run: RunState): WheelPreview {
+export function previewWheel(project: Project, wheel: Wheel, run: RunState, targetId?: string): WheelPreview {
+  if (targetId !== undefined && !project.entities?.some(entity => entity.id === targetId)) {
+    throw new RangeError(`找不到目标：${targetId}`);
+  }
   const excluded = new Map<string, string>();
-  if (project.version === 1 || !project.rules.length) return { items: wheel.items, excluded };
+  const preview: WheelPreview = { items: wheel.items, excluded };
+  if (targetId !== undefined) preview.targetId = targetId;
+  if (project.version === 1 || !project.rules.length) return preview;
 
   const targets = new Set<string>();
   for (const item of wheel.items) targets.add(item.id);
-  // 只有需要解释排除原因时才索引盘库；每个来源盘的选项至多索引一次。
+  // 按需索引事实和来源盘；每个来源盘的选项至多索引一次。
   let wheels: Map<string, number> | undefined;
   let facts: Map<string, number> | undefined;
   const options = new Map<string, Map<string, number>>();
   for (const rule of project.rules) {
-    if (rule.kind === 'set' || !targets.has(rule.itemId)) continue;
+    if (!targets.has(rule.itemId)) continue;
     let reason: string;
-    if (rule.kind === 'fact') {
-      const present = run.facts.has(rule.factId);
-      if (present === (rule.mode === 'require')) continue;
+    if (rule.kind !== 'result') {
+      if (rule.kind === 'set' && (project.version !== 3 || targetId !== undefined)) continue;
       facts ??= positions(project.facts);
       const i = facts.get(rule.factId)!;
-      const name = project.facts[i].name.trim() || '未命名事实';
-      reason = `第 ${i + 1} 条事实「${name}」${present ? '已成立' : '尚未成立'}`;
+      const fact = project.facts[i];
+      const scoped = fact.scope === 'target';
+      let status: string;
+      if (scoped && targetId === undefined) {
+        // 未传目标不等于目标不持有：排除条件和结算同样不能放行。
+        status = '需要指定目标';
+      } else {
+        if (rule.kind === 'set') continue;
+        const present = scoped ? run.entityFacts.get(targetId!)?.has(fact.id) ?? false : run.facts.has(fact.id);
+        if (present === (rule.mode === 'require')) continue;
+        status = present ? '已成立' : '尚未成立';
+      }
+      reason = `第 ${i + 1} 条事实「${fact.name.trim() || '未命名事实'}」${status}`;
     } else {
       const result = run.results.get(rule.sourceWheelId);
       const matched = result === rule.sourceItemId;
@@ -134,34 +166,71 @@ export function previewWheel(project: Project, wheel: Wheel, run: RunState): Whe
     const previous = excluded.get(rule.itemId);
     excluded.set(rule.itemId, previous ? `${previous}；${reason}` : reason);
   }
-  const items = excluded.size ? wheel.items.filter((item) => !excluded.has(item.id)) : wheel.items;
-  return { items, excluded };
+  if (excluded.size) preview.items = wheel.items.filter((item) => !excluded.has(item.id));
+  return preview;
 }
 
 export function resolveWheel(
-  project: Project, wheel: Wheel, run: RunState, preview: WheelPreview, point: number,
+  project: Project, wheel: Wheel, run: RunState, preview: WheelPreview, point: number, targetId?: string,
 ): { item: WheelItem; run: RunState } {
+  if (preview.targetId !== targetId) throw new RangeError('预览和结算的目标不同，请重新预览');
   const item = pick(preview.items, point);
+  if (preview.items !== wheel.items && !wheel.items.some(option => option.id === item.id)) {
+    throw new RangeError('预览不属于当前转盘');
+  }
   const results = run.results.get(wheel.id) === item.id ? run.results : new Map(run.results).set(wheel.id, item.id);
   // 重新抽取只覆盖该盘的结果；事实只由命中选项的写入规则改变。
   let facts: Set<string> | undefined;
+  let owned: Set<string> | undefined;
   if (project.rules) {
+    let factIndex: Map<string, number> | undefined;
     for (const rule of project.rules) {
-      if (rule.kind !== 'set' || rule.itemId !== item.id || run.facts.has(rule.factId) === rule.value) continue;
-      facts ??= new Set(run.facts);
-      if (rule.value) facts.add(rule.factId);
-      else facts.delete(rule.factId);
+      if (rule.kind !== 'set' || rule.itemId !== item.id) continue;
+      let changed: Set<string>;
+      if (project.version === 3) factIndex ??= positions(project.facts);
+      if (factIndex && project.facts[factIndex.get(rule.factId)!].scope === 'target') {
+        if (targetId === undefined) throw new RangeError('结算此选项需要指定目标');
+        const current = run.entityFacts.get(targetId);
+        if ((current?.has(rule.factId) ?? false) === rule.value) continue;
+        changed = owned ??= new Set(current);
+      } else {
+        if (run.facts.has(rule.factId) === rule.value) continue;
+        changed = facts ??= new Set(run.facts);
+      }
+      if (rule.value) changed.add(rule.factId);
+      else changed.delete(rule.factId);
     }
   }
-  return { item, run: { results, facts: facts ?? run.facts } };
+  let entityFacts = run.entityFacts;
+  if (owned) {
+    const updated = new Map(entityFacts);
+    if (owned.size) updated.set(targetId!, owned);
+    else updated.delete(targetId!);
+    entityFacts = updated;
+  }
+  return { item, run: { results, facts: facts ?? run.facts, entityFacts } };
+}
+
+export function drawFlowStep(
+  project: Project, cursor: FlowCursor, run: RunState, preview: WheelPreview, point: number,
+): { item: WheelItem; run: RunState; next: FlowCursor | null } {
+  const wheel = project.wheels.find(entry => entry.id === cursor.wheelId);
+  if (!wheel) throw new RangeError(`流程「${cursor.flowId}」第 ${cursor.stepIndex + 1} 步找不到转盘：${cursor.wheelId}`);
+  const result = resolveWheel(project, wheel, run, preview, point, cursor.targetId);
+  return { ...result, next: advanceFlow(cursor) };
 }
 
 const projectFields = ['version', 'wheels'];
 const rulesProjectFields = [...projectFields, 'facts', 'rules'];
+const flowProjectFields = [...rulesProjectFields, 'entities', 'flows'];
 const wheelFields = ['id', 'title', 'items'];
 const itemFields = ['id', 'text', 'weight'];
 
-const factFields = ['id', 'name'];
+const namedFields = ['id', 'name'];
+const factFields = [...namedFields, 'scope'];
+const flowFields = [...namedFields, 'steps'];
+const wheelStepFields = ['id', 'kind', 'wheelId'];
+const callStepFields = ['id', 'kind', 'flowId', 'targetId'];
 const resultRuleFields = ['id', 'itemId', 'kind', 'sourceWheelId', 'sourceItemId', 'mode'];
 const factRuleFields = ['id', 'itemId', 'kind', 'factId', 'mode'];
 const setRuleFields = ['id', 'itemId', 'kind', 'factId', 'value'];
@@ -229,11 +298,61 @@ function parseRules(data: unknown, owners: ReadonlyMap<string, string>, factIds:
   return rules;
 }
 
+function requireName(name: unknown, path: string): string {
+  if (typeof name !== 'string') throw new TypeError(`${path}.name 必须是字符串`);
+  return name;
+}
+
+// 空串是作者尚未补完的引用，允许保存；非空标识必须能定位到定义。
+function reference(id: unknown, ids: ReadonlySet<string>, path: string, kind: string) {
+  if (typeof id !== 'string') throw new TypeError(`${path} 必须是字符串`);
+  if (id !== '' && !ids.has(id)) throw new TypeError(`${path} 未指向已有${kind}：${id}`);
+  return id;
+}
+
+function parseFlows(data: unknown, wheels: ReadonlySet<string>, entities: ReadonlySet<string>): Flow[] {
+  const flowIds = new Set<string>();
+  // 先收集所有流程标识，使调用不依赖定义的排列顺序。
+  const definitions = Array.from(requireList(data, 'flows'), (entry, i) => {
+    const path = `flows[${i}]`;
+    const flow = requireRecord(entry, path, flowFields);
+    const id = requireId(flow.id, flowIds, path);
+    flowIds.add(id);
+    return { id, name: requireName(flow.name, path), steps: requireList(flow.steps, `${path}.steps`) };
+  });
+  return definitions.map(({ id, name, steps }, i) => {
+    const stepIds = new Set<string>();
+    const parsed: FlowStep[] = [];
+    for (const entry of steps) {
+      const path = `flows[${i}].steps[${parsed.length}]`;
+      const step = requireRecord(entry, path);
+      const stepId = requireId(step.id, stepIds, path);
+      stepIds.add(stepId);
+      const kind = step.kind;
+      if (kind === 'wheel') {
+        requireFields(step, path, wheelStepFields);
+        parsed.push({ id: stepId, kind, wheelId: reference(step.wheelId, wheels, `${path}.wheelId`, '转盘') });
+      } else if (kind === 'call') {
+        requireFields(step, path, callStepFields);
+        const flowId = reference(step.flowId, flowIds, `${path}.flowId`, '流程');
+        const call: FlowStep = { id: stepId, kind, flowId };
+        if (Object.hasOwn(step, 'targetId')) {
+          call.targetId = reference(step.targetId, entities, `${path}.targetId`, '目标');
+        }
+        parsed.push(call);
+      } else {
+        throw new TypeError(`${path}.kind 不支持此步骤类型`);
+      }
+    }
+    return { id, name, steps: parsed };
+  });
+}
+
 export function parseProject(data: unknown): Project {
   const project = requireRecord(data, '工程');
   const { version } = project;
-  if (version !== 1 && version !== 2) throw new TypeError('不支持的工程版本');
-  requireFields(project, '工程', version === 1 ? projectFields : rulesProjectFields);
+  if (version !== 1 && version !== 2 && version !== 3) throw new TypeError('不支持的工程版本');
+  requireFields(project, '工程', version === 1 ? projectFields : version === 2 ? rulesProjectFields : flowProjectFields);
 
   const wheelIds = new Set<string>();
   const owners = new Map<string, string>();
@@ -269,11 +388,28 @@ export function parseProject(data: unknown): Project {
   const facts: Fact[] = [];
   for (const entry of requireList(project.facts, 'facts')) {
     const path = `facts[${facts.length}]`;
-    const fact = requireRecord(entry, path, factFields);
+    const fact = requireRecord(entry, path, version === 3 ? factFields : namedFields);
     const id = requireId(fact.id, factIds, path);
     factIds.add(id);
-    if (typeof fact.name !== 'string') throw new TypeError(`${path}.name 必须是字符串`);
-    facts.push({ id, name: fact.name });
+    const name = requireName(fact.name, path);
+    if (Object.hasOwn(fact, 'scope')) {
+      if (fact.scope !== 'target') throw new TypeError(`${path}.scope 必须是 target`);
+      facts.push({ id, name, scope: fact.scope });
+    } else {
+      facts.push({ id, name });
+    }
   }
-  return { version, wheels, facts, rules: parseRules(project.rules, owners, factIds) };
+  const rules = parseRules(project.rules, owners, factIds);
+  if (version === 2) return { version, wheels, facts, rules };
+
+  const entities: Entity[] = [];
+  const entityIds = new Set<string>();
+  for (const entry of requireList(project.entities, 'entities')) {
+    const path = `entities[${entities.length}]`;
+    const entity = requireRecord(entry, path, namedFields);
+    const id = requireId(entity.id, entityIds, path);
+    entityIds.add(id);
+    entities.push({ id, name: requireName(entity.name, path) });
+  }
+  return { version, wheels, facts, rules, entities, flows: parseFlows(project.flows, wheelIds, entityIds) };
 }

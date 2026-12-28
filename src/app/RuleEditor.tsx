@@ -14,7 +14,7 @@ type RuleProps = {
 };
 
 function factLabel(fact: Fact, index: number) {
-  return `${fact.name.trim() || '未命名事实'} · ${index + 1}`;
+  return `${fact.name.trim() || '未命名事实'} · ${index + 1}${fact.scope === 'target' ? '（按对象）' : ''}`;
 }
 
 function ResultOptions({ source }: { source: Wheel }) {
@@ -63,6 +63,7 @@ function RuleForm({ project, itemId, rule, onChange, onClose }: RuleProps & {
   const [resultId, setResultId] = useState(rule?.kind === 'result' ? rule.sourceItemId : '');
   const [factId, setFactId] = useState(rule && rule.kind !== 'result' ? rule.factId : facts[0]?.id ?? '');
   const [name, setName] = useState('');
+  const [personal, setPersonal] = useState(false);
   const fromResult = action === 'require' || action === 'exclude';
   const source = wheels.find((wheel) => wheel.id === sourceId);
   const fact = facts.find((entry) => entry.id === factId);
@@ -78,7 +79,7 @@ function RuleForm({ project, itemId, rule, onChange, onClose }: RuleProps & {
     if (fromResult) {
       nextRule = { id, itemId, kind: 'result', sourceWheelId: sourceId, sourceItemId: resultId, mode: action };
     } else {
-      const target = fact ?? { id: newId(), name: name.trim() };
+      const target: Fact = fact ?? (personal ? { id: newId(), name: name.trim(), scope: 'target' } : { id: newId(), name: name.trim() });
       if (!fact) nextFacts = [...facts, target];
       nextRule = action === 'grant' || action === 'clear'
         ? { id, itemId, kind: 'set', factId: target.id, value: action === 'grant' }
@@ -121,8 +122,16 @@ function RuleForm({ project, itemId, rule, onChange, onClose }: RuleProps & {
             <option value="">新建事实…</option>
           </select>
         </label>
-        {!fact && <label>事实名<input className="app-input" placeholder="例如：持有信号旗" value={name}
-          onChange={(event) => setName(event.target.value)} /></label>}
+        {!fact && <>
+          <label>事实名<input className="app-input" placeholder="例如：持有信号旗" value={name}
+            onChange={(event) => setName(event.target.value)} /></label>
+          <label>事实归属
+            <select className="app-input" value={personal ? 'target' : 'shared'}
+              onChange={(event) => setPersonal(event.target.value === 'target')}>
+              <option value="shared">全局共享</option><option value="target">按对象记录</option>
+            </select>
+          </label>
+        </>}
       </>}
     </div>
     <div className="rules-line">
@@ -157,7 +166,7 @@ export function ItemRules({ project, itemId, rules, onChange }: RuleProps & { it
   </div>;
 }
 
-export function FactList({ project, run, onChange }: RuleProps & { run: RunState }) {
+export function FactList({ project, run, targetId, onChange }: RuleProps & { run: RunState; targetId?: string }) {
   if (!project.facts?.length) return null;
   const { facts, rules } = project;
   const references = new Map<string, number>();
@@ -169,14 +178,23 @@ export function FactList({ project, run, onChange }: RuleProps & { run: RunState
     <p>改名会同步到所有引用处。删除前，请先移除引用该事实的规则。</p>
     {facts.map((fact, i) => {
       const uses = references.get(fact.id) ?? 0;
-      return <div className="rules-line" key={fact.id}>
+      const present = fact.scope === 'target' ? targetId && run.entityFacts.get(targetId)?.has(fact.id) : run.facts.has(fact.id);
+      return <div className="rules-line rules-fact-row" key={fact.id}>
         <label className="rules-name">{i + 1}<input className="app-input" aria-label={`第 ${i + 1} 条事实名`}
           placeholder="未命名事实" value={fact.name} onChange={(event) => {
             const next = facts.slice();
             next[i] = { ...fact, name: event.target.value };
             onChange(rules, next);
           }} /></label>
-        <span>{run.facts.has(fact.id) ? '已成立' : '未成立'} · {uses} 条规则</span>
+        <select className="app-input" aria-label={`第 ${i + 1} 条事实归属`} value={fact.scope ?? 'shared'} onChange={(event) => {
+          if (!window.confirm(`修改「${fact.name || '未命名事实'}」的归属？所有引用处都会改变，本局这条事实的原有记录将清空。`)) return;
+          const next = facts.slice();
+          next[i] = event.target.value === 'target' ? { ...fact, scope: 'target' } : { id: fact.id, name: fact.name };
+          onChange(rules, next);
+        }}>
+          <option value="shared">全局共享</option><option value="target">按对象记录</option>
+        </select>
+        <span>{fact.scope === 'target' && !targetId ? '未指定对象' : present ? '已成立' : '未成立'} · {uses} 条规则</span>
         <button type="button" className="app-button app-icon app-danger" disabled={uses > 0} aria-label={`删除第 ${i + 1} 条事实`}
           onClick={() => onChange(rules, facts.filter((entry) => entry.id !== fact.id))}><Trash2 aria-hidden="true" /></button>
       </div>;
@@ -184,8 +202,9 @@ export function FactList({ project, run, onChange }: RuleProps & { run: RunState
   </details>;
 }
 
-export function PreviewInputs({ project, groups, run, onChange }: {
+export function PreviewInputs({ project, groups, run, targetId, onChange }: {
   project: Project;
+  targetId?: string;
   groups: ReadonlyMap<string, Rule[]>;
   run: RunState;
   onChange: (run: RunState) => void;
@@ -215,14 +234,18 @@ export function PreviewInputs({ project, groups, run, onChange }: {
       </label>)}
       {project.facts?.map((fact, i) => conditions.has(fact.id) && <label key={fact.id}>
         {factLabel(fact, i)}
-        <select className="app-input" value={run.facts.has(fact.id) ? 'yes' : 'no'} onChange={(event) => {
-          const facts = new Set(run.facts);
-          if (event.target.value === 'yes') facts.add(fact.id);
-          else facts.delete(fact.id);
-          onChange({ ...run, facts });
-        }}>
-          <option value="no">未成立</option><option value="yes">已成立</option>
-        </select>
+        {fact.scope === 'target' && !targetId ? <span>请先选择当前对象</span> :
+          <select className="app-input" value={(fact.scope === 'target' ? run.entityFacts.get(targetId!) : run.facts)?.has(fact.id) ? 'yes' : 'no'}
+            onChange={(event) => {
+              const facts = new Set(fact.scope === 'target' ? run.entityFacts.get(targetId!) : run.facts);
+              if (event.target.value === 'yes') facts.add(fact.id);
+              else facts.delete(fact.id);
+              onChange(fact.scope === 'target'
+                ? { ...run, entityFacts: new Map(run.entityFacts).set(targetId!, facts) }
+                : { ...run, facts });
+            }}>
+            <option value="no">未成立</option><option value="yes">已成立</option>
+          </select>}
       </label>)}
     </div>
   </div>;

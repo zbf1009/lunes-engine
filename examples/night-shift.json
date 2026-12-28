@@ -1,0 +1,46 @@
+{
+  "version": 3,
+  "wheels": [
+    { "id": "reply", "title": "回应远船", "items": [
+      { "id": "wave", "text": "挥旗" },
+      { "id": "light", "text": "举灯" },
+      { "id": "wait", "text": "等待" }
+    ] },
+    { "id": "sea", "title": "海况", "items": [
+      { "id": "clear", "text": "晴朗" },
+      { "id": "mist", "text": "起雾" }
+    ] },
+    { "id": "tools", "title": "工具", "items": [
+      { "id": "flag", "text": "信号旗" },
+      { "id": "lamp", "text": "油灯" }
+    ] }
+  ],
+  "entities": [
+    { "id": "lan", "name": "阿岚" },
+    { "id": "man", "name": "小满" }
+  ],
+  "facts": [
+    { "id": "hasFlag", "name": "持有信号旗", "scope": "target" },
+    { "id": "hasLamp", "name": "持有油灯", "scope": "target" }
+  ],
+  "rules": [
+    { "id": "hideFlag", "kind": "result", "itemId": "flag", "sourceWheelId": "sea", "sourceItemId": "mist", "mode": "exclude" },
+    { "id": "allowLamp", "kind": "result", "itemId": "lamp", "sourceWheelId": "sea", "sourceItemId": "mist", "mode": "require" },
+    { "id": "takeFlag", "kind": "set", "itemId": "flag", "factId": "hasFlag", "value": true },
+    { "id": "takeLamp", "kind": "set", "itemId": "lamp", "factId": "hasLamp", "value": true },
+    { "id": "canWave", "kind": "fact", "itemId": "wave", "factId": "hasFlag", "mode": "require" },
+    { "id": "canLight", "kind": "fact", "itemId": "light", "factId": "hasLamp", "mode": "require" },
+    { "id": "noFlag", "kind": "fact", "itemId": "wait", "factId": "hasFlag", "mode": "exclude" },
+    { "id": "noLamp", "kind": "fact", "itemId": "wait", "factId": "hasLamp", "mode": "exclude" }
+  ],
+  "flows": [
+    { "id": "choose", "name": "挑选工具", "steps": [
+      { "id": "pick", "kind": "wheel", "wheelId": "tools" }
+    ] },
+    { "id": "night", "name": "夜班", "steps": [
+      { "id": "weather", "kind": "wheel", "wheelId": "sea" },
+      { "id": "equip", "kind": "call", "flowId": "choose", "targetId": "man" },
+      { "id": "answer", "kind": "wheel", "wheelId": "reply" }
+    ] }
+  ]
+}

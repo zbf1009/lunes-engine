@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+
+.flow-editor { overflow-wrap: anywhere; }
+.flow-editor select { font-family: inherit; text-overflow: ellipsis; }
+.flow-line, .flow-field, .flow-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: .875rem;
+}
+.flow-line { margin-top: 12px; }
+.flow-field, .flow-line > .target-select { flex: 1; min-width: 0; }
+.flow-field > span { flex: none; }
+.flow-line > .app-button { flex: none; }
+.flow-step { gap: 16px; }
+.flow-step .app-editor-index { min-width: 3ch; }
+.flow-step > .flow-field { flex: 1.3; }
+.flow-step > .flow-field + .flow-field { flex: 1; }
+.flow-editor .app-editor-note { line-height: 1.55; }
+.flow-add { display: flex; flex-wrap: wrap; column-gap: 8px; }
+
+@media (max-width: 740px) {
+  .flow-step { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; }
+  .flow-step .app-editor-index { align-self: start; padding-top: 11px; min-width: 2ch; }
+  .flow-step .flow-field, .flow-step .app-editor-row-actions { grid-column: 2; }
+  .flow-step .flow-field > span { min-width: 5em; }
+}
+@media (max-width: 500px) {
+  .flow-step .flow-field, .flow-line .flow-field { flex-direction: column; gap: 5px; align-items: stretch; }
+  .flow-step .app-editor-index { padding-top: 0; }
+  .flow-line { align-items: end; }
+}
