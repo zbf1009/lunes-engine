@@ -28,14 +28,16 @@ const actions = {
   require: '只有结果是…才参与',
   needs: '事实成立才参与',
   blocks: '事实成立时排除',
-  grant: '抽中后让事实成立',
-  clear: '抽中后解除事实',
+  redraw: '抽后作废',
+  grant: '结算时让事实成立',
+  clear: '结算时解除事实',
 };
 
 type Action = keyof typeof actions;
 
 function actionOf(rule: Rule): Action {
   if (rule.kind === 'result') return rule.mode;
+  if (rule.kind === 'redraw') return 'redraw';
   if (rule.kind === 'set') return rule.value ? 'grant' : 'clear';
   return rule.mode === 'require' ? 'needs' : 'blocks';
 }
@@ -49,7 +51,11 @@ function describe(project: Project, rule: Rule) {
     return `「${wheelTitle(source)}」(${wheelNumber(source, i)}) 最近一次抽中「${result}」(第 ${j + 1} 项) ${rule.mode === 'exclude' ? '时排除' : '才参与'}`;
   }
   const at = project.facts!.findIndex((fact) => fact.id === rule.factId);
-  return `${actions[actionOf(rule)]}：${factLabel(project.facts![at], at)}`;
+  const label = factLabel(project.facts![at], at);
+  if (rule.kind === 'redraw') {
+    return `「${label}」${rule.when ? '成立' : '不成立'}时抽后作废，${rule.remove ? '本次移除并补抽' : '放回重抽'}`;
+  }
+  return `${actions[actionOf(rule)]}：${label}`;
 }
 
 function RuleForm({ project, itemId, rule, onChange, onClose }: RuleProps & {
@@ -64,12 +70,16 @@ function RuleForm({ project, itemId, rule, onChange, onClose }: RuleProps & {
   const [factId, setFactId] = useState(rule && rule.kind !== 'result' ? rule.factId : facts[0]?.id ?? '');
   const [name, setName] = useState('');
   const [personal, setPersonal] = useState(false);
+  const [when, setWhen] = useState(rule?.kind === 'redraw' ? rule.when : true);
+  const [remove, setRemove] = useState(rule?.kind === 'redraw' ? rule.remove : true);
   const fromResult = action === 'require' || action === 'exclude';
   const source = wheels.find((wheel) => wheel.id === sourceId);
   const fact = facts.find((entry) => entry.id === factId);
   const complete = fromResult ? source?.items.some((item) => item.id === resultId) : fact || name.trim();
-  const duplicate = (action === 'grant' || action === 'clear') && fact && rules.some((entry) =>
-    entry.id !== rule?.id && entry.itemId === itemId && entry.kind === 'set' && entry.factId === fact.id);
+  const duplicate = action === 'redraw'
+    ? rules.some((entry) => entry.id !== rule?.id && entry.itemId === itemId && entry.kind === 'redraw')
+    : (action === 'grant' || action === 'clear') && fact && rules.some((entry) =>
+      entry.id !== rule?.id && entry.itemId === itemId && entry.kind === 'set' && entry.factId === fact.id);
 
   function apply() {
     if (!complete || duplicate) return;
@@ -81,9 +91,10 @@ function RuleForm({ project, itemId, rule, onChange, onClose }: RuleProps & {
     } else {
       const target: Fact = fact ?? (personal ? { id: newId(), name: name.trim(), scope: 'target' } : { id: newId(), name: name.trim() });
       if (!fact) nextFacts = [...facts, target];
-      nextRule = action === 'grant' || action === 'clear'
-        ? { id, itemId, kind: 'set', factId: target.id, value: action === 'grant' }
-        : { id, itemId, kind: 'fact', factId: target.id, mode: action === 'needs' ? 'require' : 'exclude' };
+      if (action === 'redraw') nextRule = { id, itemId, kind: 'redraw', factId: target.id, when, remove };
+      else if (action === 'grant' || action === 'clear') {
+        nextRule = { id, itemId, kind: 'set', factId: target.id, value: action === 'grant' };
+      } else nextRule = { id, itemId, kind: 'fact', factId: target.id, mode: action === 'needs' ? 'require' : 'exclude' };
     }
     onChange(rule ? rules.map((entry) => entry.id === rule.id ? nextRule : entry) : [...rules, nextRule], nextFacts);
     onClose();
@@ -132,11 +143,27 @@ function RuleForm({ project, itemId, rule, onChange, onClose }: RuleProps & {
             </select>
           </label>
         </>}
+        {action === 'redraw' && <>
+          <label>作废条件
+            <select className="app-input" value={when ? 'yes' : 'no'} onChange={(event) => setWhen(event.target.value === 'yes')}>
+              <option value="yes">事实成立时</option><option value="no">事实不成立时</option>
+            </select>
+          </label>
+          <label>作废后
+            <select className="app-input" value={remove ? 'remove' : 'return'} onChange={(event) => setRemove(event.target.value === 'remove')}>
+              <option value="remove">移除本项并补抽</option><option value="return">放回本项并重抽</option>
+            </select>
+          </label>
+        </>}
       </>}
     </div>
     <div className="rules-line">
-      {duplicate ? <span className="app-error" role="alert">该选项已设置这条事实，请修改原有规则。</span> :
-        <span>{fromResult ? `还没转过来源盘时，${action === 'require' ? '不参与' : '不排除'}。` : '新局所有事实均不成立。'}</span>}
+      {duplicate ? <span className="app-error" role="alert">
+        {action === 'redraw' ? '每项只能有一条作废规则，请修改原有规则。' : '该选项已设置这条事实，请修改原有规则。'}
+      </span> : <span>
+        {fromResult ? `还没转过来源盘时，${action === 'require' ? '不参与' : '不排除'}。` : '新局所有事实均不成立。'}
+        {action === 'redraw' && (remove ? '移除仅限本次判定。' : '放回后可能再次抽中本项。')}
+      </span>}
       <button type="button" className="app-button" onClick={onClose}>取消</button>
       <button type="submit" className="app-button app-button-primary" disabled={!complete || duplicate}>
         {rule ? '应用修改' : '添加规则'}
@@ -149,7 +176,7 @@ export function ItemRules({ project, itemId, rules, onChange }: RuleProps & { it
   const [editing, setEditing] = useState<string | null>(rules.length ? null : '');
   const current = rules.find((rule) => rule.id === editing);
   return <div className="rules-panel">
-    <p>作品规则 · 所有使用此盘的地方生效。多个参与条件需同时满足。</p>
+    <p>作品规则 · 所有使用此盘的地方生效。抽前须满足全部参与条件。抽后作废的选项仍会揭晓，但不结算。</p>
     {rules.map((rule) => <div className="rules-line" key={rule.id}>
       <span>{describe(project, rule)}</span>
       <button type="button" className="app-button app-icon" aria-label="修改规则" title="修改规则"
@@ -214,7 +241,7 @@ export function PreviewInputs({ project, groups, run, targetId, onChange }: {
   for (const rules of groups.values()) {
     for (const rule of rules) {
       if (rule.kind === 'result') sources.add(rule.sourceWheelId);
-      if (rule.kind === 'fact') conditions.add(rule.factId);
+      if (rule.kind === 'fact' || rule.kind === 'redraw') conditions.add(rule.factId);
     }
   }
   return <div className="rules-preview">

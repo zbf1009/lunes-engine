@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  createRun, drawFlowStep, flowProblem, parseProject, previewWheel, resolveWheel, startFlow, wheelNeedsTarget,
+  advanceFlow, answerDraw, createRun, drawNext, flowProblem, parseProject, previewWheel, startDraw, startFlow, wheelNeedsTarget,
   type FlowCursor, type FlowStep, type Project, type RunState,
 } from '../src/core';
 
@@ -44,10 +44,17 @@ function story(): Extract<Project, { version: 3 }> {
   };
 }
 
-function draw(project: Project, cursor: FlowCursor, run: RunState, point: number) {
+function enter(project: Project, cursor: FlowCursor, run: RunState) {
   const wheel = project.wheels.find(entry => entry.id === cursor.wheelId)!;
-  const preview = previewWheel(project, wheel, run, cursor.targetId);
-  return drawFlowStep(project, cursor, run, preview, point);
+  const step = cursor.flows.get(cursor.flowId)!.steps[cursor.stepIndex];
+  if (step.kind !== 'wheel') throw new Error('未进入转盘');
+  return startDraw(project, wheel, run, cursor.targetId, step.choose);
+}
+
+function draw(project: Project, cursor: FlowCursor, run: RunState, point: number) {
+  const outcome = drawNext(enter(project, cursor, run), () => point);
+  expect(outcome.draw.status).toBe('done');
+  return { item: outcome.item, run: outcome.draw.run, next: advanceFlow(cursor) };
 }
 
 describe('流程调用与目标事实', () => {
@@ -93,17 +100,40 @@ describe('流程调用与目标事实', () => {
     ] as const) {
       let cursor: FlowCursor | null = startFlow(project, flowId, 'a');
       for (const [wheel, target, point] of draws) {
-        const preview = previewWheel(project, wheel, hosted, target);
-        const direct = resolveWheel(project, wheel, hosted, preview, point, target);
+        const direct = drawNext(startDraw(project, wheel, hosted, target), () => point);
         const result = draw(project, cursor!, headless, point);
         expect(result.item).toEqual(direct.item);
-        expect(result.run).toEqual(direct.run);
+        expect(result.run).toEqual(direct.draw.run);
         cursor = result.next;
-        hosted = direct.run;
+        hosted = direct.draw.run;
         headless = result.run;
       }
       expect(cursor).toBeNull();
     }
+  });
+
+  it('同一盘在子流程二选一，选中项只结算给子流程目标，返回后仍按调用处单抽', () => {
+    const project = story();
+    project.flows[2].steps = [{ id: 'choose', kind: 'wheel', wheelId: 'tools', choose: 2 }];
+    project.flows[0].steps = [
+      { id: 'invite', kind: 'call', flowId: 'equip', targetId: 'b' },
+      { id: 'self', kind: 'wheel', wheelId: 'tools' },
+    ];
+    const opened = parseProject(JSON.parse(JSON.stringify(project)));
+    const child = startFlow(opened, 'night', 'a');
+    const first = drawNext(enter(opened, child, createRun()), () => 0);
+    const second = drawNext(first.draw, () => 0);
+    expect(second.draw.status).toBe('waiting');
+    expect(second.draw.run).toEqual(createRun());
+    const answer = answerDraw(second.draw, 'takeLamp');
+    expect(answer.status).toBe('done');
+    expect(answer.run.entityFacts).toEqual(new Map([['b', new Set(['lamp'])]]));
+    expect(answer.run.facts.size).toBe(0);
+    const parent = advanceFlow(child)!;
+    expect(parent).toMatchObject({ flowId: 'night', stepIndex: 1, targetId: 'a' });
+    const last = draw(opened, parent, answer.run, 0);
+    expect(last.run.entityFacts).toEqual(new Map([['a', new Set(['flag'])], ['b', new Set(['lamp'])]]));
+    expect(last.next).toBeNull();
   });
 
   it('同一流程连续两次调用后撤销甲的持有事实，不撤销乙的同名事实和本局事实', () => {
@@ -117,8 +147,7 @@ describe('流程调用与目标事实', () => {
     const both = draw(project, first.next!, first.run, 0);
     expect(both.next).toBeNull();
     const reply = project.wheels[1];
-    const preview = previewWheel(project, reply, both.run, 'a');
-    const after = resolveWheel(project, reply, both.run, preview, 0, 'a').run;
+    const after = drawNext(startDraw(project, reply, both.run, 'a'), () => 0).draw.run;
     expect(after.entityFacts.get('a')?.has('flag')).toBeFalsy();
     expect(after.entityFacts.get('b')).toEqual(new Set(['flag']));
     expect(after.facts).toEqual(new Set(['ready']));
@@ -137,16 +166,15 @@ describe('流程调用与目标事实', () => {
     expect(missing.excluded.get('wait')).toContain('指定目标');
     expect(missing.excluded.get('wave')).toContain('指定目标');
     tools.items.push({ id: 'skip', text: '不领取' });
-    const safe = previewWheel(project, tools, run);
-    expect(safe.excluded.get('takeFlag')).toContain('指定目标');
-    const result = resolveWheel(project, tools, run, safe, 0);
+    const safe = startDraw(project, tools, run);
+    expect(safe.preview.excluded.get('takeFlag')).toContain('指定目标');
+    const result = drawNext(safe, () => 0);
     expect(result.item.id).toBe('skip');
-    expect(result.run.facts.size).toBe(0);
-    expect(result.run.entityFacts.size).toBe(0);
-    const bound = previewWheel(project, tools, run, 'a');
-    expect(() => resolveWheel(project, tools, run, bound, 0)).toThrow(/目标/);
-    expect(() => drawFlowStep(project, startFlow(project, 'equip', 'b'), run, bound, 0)).toThrow(/目标/);
-    expect(() => previewWheel(project, tools, run, 'missing')).toThrow(/目标/);
+    expect(result.draw.run.facts.size).toBe(0);
+    expect(result.draw.run.entityFacts.size).toBe(0);
+    const bound = startDraw(project, tools, run, 'a');
+    expect(drawNext(bound, () => 0).draw.run.entityFacts).toEqual(new Map([['a', new Set(['flag'])]]));
+    expect(() => startDraw(project, tools, run, 'missing')).toThrow(/目标/);
   });
 });
 
@@ -169,6 +197,10 @@ describe('流程工程与发起前检查', () => {
     { step: { kind: 'call', flowId: 'equip', targetId: 'absent' }, field: 'targetId' },
     { step: { kind: 'wheel', wheelId: 'absent' }, field: 'wheelId' },
     { step: { kind: 'wheel', wheelId: 'tools', targetId: 'a' }, field: 'targetId' },
+    { step: { kind: 'call', flowId: 'equip', choose: 2 }, field: 'choose' },
+    ...[1, 0, -1, 2.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, null, undefined, '3'].map(choose => ({
+      step: { kind: 'wheel', wheelId: 'tools', choose }, field: 'choose',
+    })),
     { step: { kind: 'call', flowId: 'equip', targetId: null }, field: 'targetId' },
     { step: { kind: 'unknown' }, field: 'kind' },
   ])('打开时在调用处指出失效引用或无效字段 $step', ({ step, field }) => {

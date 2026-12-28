@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import nightShift from '../examples/night-shift.json';
 import {
-  createRun, drawFlowStep, parseProject, previewWheel, resolveWheel, startFlow, type FlowCursor, type Project,
+  advanceFlow, createRun, drawNext, parseProject, startDraw, startFlow, type FlowCursor, type Project,
 } from '../src/core/index';
 import {
   layoutWheel, sectorAtPointer, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame, type WheelSpin,
@@ -86,16 +86,15 @@ describe('转盘演出', () => {
       for (const id of expected) {
         const step: FlowCursor = cursor!;
         const wheel = project.wheels.find(wheel => wheel.id === step.wheelId)!;
-        const preview = previewWheel(project, wheel, run, step.targetId);
-        const direct = drawFlowStep(project, step, run, preview, 0.75);
-        const spin = startWheelSpin(layoutWheel(wheel.items, preview), 0, 0, () => {
-          const result = drawFlowStep(project, step, run, preview, 0.75);
-          run = result.run;
-          cursor = result.next;
+        const draw = startDraw(project, wheel, run, step.targetId);
+        const spin = startWheelSpin(layoutWheel(wheel.items, draw.preview), 0, 0, () => {
+          const result = drawNext(draw, () => 0.75);
+          expect(result.draw.status).toBe('done');
+          run = result.draw.run;
+          cursor = advanceFlow(step);
           return result.item;
         }, false, 0.25)!;
-        expect(direct.item.id).toBe(id);
-        expect(run).toEqual(direct.run);
+        expect(run.results.get(wheel.id)).toBe(id);
         const settled = { phase: 'settled', result: { item: { id } } };
         expect(wheelFrame(spin, 5000)).toMatchObject(settled);
         expect(wheelFrame(stopWheelSpin(spin, 300), 5000)).toMatchObject(settled);
@@ -116,17 +115,17 @@ describe('转盘演出', () => {
       ],
     };
     let run = createRun();
-    let preview = previewWheel(project, wheel, run);
+    let pending = startDraw(project, wheel, run);
     const draw = vi.fn(() => {
-      const result = resolveWheel(project, wheel, run, preview, 0);
-      run = result.run;
+      const result = drawNext(pending, () => 0);
+      run = result.draw.run;
       return result.item;
     });
-    const before = layoutWheel(wheel.items, preview);
+    const before = layoutWheel(wheel.items, pending.preview);
     const spin = startWheelSpin(before, 0, 0, draw, false, .35)!;
     expect(before.probabilities).toEqual([0, 1]);
-    preview = previewWheel(project, wheel, run);
-    const after = layoutWheel(wheel.items, preview);
+    pending = startDraw(project, wheel, run);
+    const after = layoutWheel(wheel.items, pending.preview);
     expect(after.sectors.map(sector => sector.ordinal)).toEqual([1]);
     const stopped = wheelFrame(stopWheelSpin(toggleWheelPause(spin, 200), 800), 5000);
     expect(stopped).toMatchObject({ phase: 'settled', result: { ordinal: 3, item: { id: items[5].id } } });

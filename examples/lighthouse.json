@@ -1,0 +1,59 @@
+{
+  "version": 3,
+  "wheels": [
+    { "id": "watch", "title": "交接值守", "items": [
+      { "id": "carry", "text": "随身带着绳索" }
+    ] },
+    { "id": "weather", "title": "今夜海况", "items": [
+      { "id": "clear", "text": "晴朗", "weight": 3 },
+      { "id": "fog", "text": "起雾" },
+      { "id": "storm", "text": "风暴", "weight": 0 }
+    ] },
+    { "id": "tools", "title": "工具", "items": [
+      { "id": "rope", "text": "绳索" },
+      { "id": "lamp", "text": "油灯" },
+      { "id": "flag", "text": "信号旗" },
+      { "id": "kit", "text": "药箱" },
+      { "id": "scope", "text": "望远镜" }
+    ] },
+    { "id": "reply", "title": "如何回应远船", "items": [
+      { "id": "wave", "text": "挥旗" },
+      { "id": "wait", "text": "守望" }
+    ] },
+    { "id": "drink", "title": "今晚喝什么", "items": [
+      { "id": "tea", "text": "红茶" },
+      { "id": "cocoa", "text": "热可可" }
+    ] }
+  ],
+  "entities": [{ "id": "keeper", "name": "值守人" }],
+  "facts": [
+    { "id": "hasRope", "name": "持有绳索", "scope": "target" },
+    { "id": "hasLamp", "name": "持有油灯", "scope": "target" },
+    { "id": "hasFlag", "name": "持有信号旗", "scope": "target" },
+    { "id": "hasKit", "name": "持有药箱", "scope": "target" },
+    { "id": "hasScope", "name": "持有望远镜", "scope": "target" }
+  ],
+  "rules": [
+    { "id": "equip", "kind": "set", "itemId": "carry", "factId": "hasRope", "value": true },
+    { "id": "mist", "kind": "result", "itemId": "scope", "sourceWheelId": "weather", "sourceItemId": "fog", "mode": "exclude" },
+    { "id": "spare", "kind": "redraw", "itemId": "rope", "factId": "hasRope", "when": true, "remove": true },
+    { "id": "takeRope", "kind": "set", "itemId": "rope", "factId": "hasRope", "value": true },
+    { "id": "takeLamp", "kind": "set", "itemId": "lamp", "factId": "hasLamp", "value": true },
+    { "id": "takeFlag", "kind": "set", "itemId": "flag", "factId": "hasFlag", "value": true },
+    { "id": "takeKit", "kind": "set", "itemId": "kit", "factId": "hasKit", "value": true },
+    { "id": "takeScope", "kind": "set", "itemId": "scope", "factId": "hasScope", "value": true },
+    { "id": "signal", "kind": "fact", "itemId": "wave", "factId": "hasFlag", "mode": "require" },
+    { "id": "stay", "kind": "fact", "itemId": "wait", "factId": "hasFlag", "mode": "exclude" }
+  ],
+  "flows": [
+    { "id": "shift", "name": "灯塔值夜", "steps": [
+      { "id": "start", "kind": "wheel", "wheelId": "watch" },
+      { "id": "sea", "kind": "wheel", "wheelId": "weather" },
+      { "id": "gear", "kind": "call", "flowId": "choose" },
+      { "id": "reply", "kind": "wheel", "wheelId": "reply" }
+    ] },
+    { "id": "choose", "name": "挑选工具", "steps": [
+      { "id": "pick", "kind": "wheel", "wheelId": "tools", "choose": 3 }
+    ] }
+  ]
+}

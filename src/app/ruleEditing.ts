@@ -3,6 +3,12 @@
 import type { Fact, Project, Rule, RunState, Wheel, WheelItem } from '../core';
 import { wheelNumber, wheelTitle } from './wheelEditing';
 
+export function readChoiceCount(text: string) {
+  if (!/^\d+$/.test(text)) return undefined;
+  const count = Number(text);
+  return Number.isSafeInteger(count) && count >= 2 ? count : undefined;
+}
+
 export function rulesForWheel(project: Project, wheel: Wheel) {
   const groups = new Map<string, Rule[]>();
   if (project.rules?.length) {
@@ -54,7 +60,7 @@ export function removalPlan(project: Project, wheel: Wheel, item?: WheelItem) {
 
 export function changeRules(project: Project, run: RunState, rules: Rule[], facts: Fact[]) {
   const next: Project = project.version === 3 ? { ...project, rules, facts }
-    : facts.some((fact) => fact.scope === 'target')
+    : facts.some((fact) => fact.scope === 'target') || rules.some((rule) => rule.kind === 'redraw')
       ? { version: 3, wheels: project.wheels, rules, facts, entities: [], flows: [] }
       : { version: 2, wheels: project.wheels, rules, facts };
   if (!project.facts || project.facts === facts) return { project: next, run };

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  analyze, createRun, parseProject, previewWheel, resolveWheel,
+  analyze, createRun, drawNext, parseProject, previewWheel, startDraw,
   type Project, type RunState, type Wheel,
 } from '../src/core';
 
@@ -34,7 +34,7 @@ function story() {
     ],
   };
   function draw(wheel: Wheel, run: RunState, point: number) {
-    return resolveWheel(project, wheel, run, previewWheel(project, wheel, run), point).run;
+    return drawNext(startDraw(project, wheel, run), () => point).draw.run;
   }
   return { project, weather, tools, reply, drinks, draw };
 }
@@ -48,21 +48,22 @@ describe('自由主持中的资格与结算', () => {
     expect(pending.items.map(item => item.id)).toEqual(['scope', 'lamp', 'rope', 'flag']);
     expect(pending.excluded.get('horn')).toMatch(/海况.*尚未判定.*起雾/);
     const fog = draw(weather, start, 0.75);
-    const preview = previewWheel(project, tools, fog);
+    const pendingTools = startDraw(project, tools, fog);
+    const preview = pendingTools.preview;
     expect(preview.items.map(item => item.id)).toEqual(['lamp', 'rope', 'flag', 'horn']);
     expect(preview.excluded.get('scope')).toMatch(/海况.*已抽中.*起雾/);
     expect(analyze(preview.items)).toEqual({ ok: true, probabilities: [1 / 3, 0, 1 / 3, 1 / 3] });
-    const lamp = resolveWheel(project, tools, fog, preview, 0);
+    const lamp = drawNext(pendingTools, () => 0);
     expect(lamp.item.id).toBe('lamp');
-    expect(lamp.run.facts).toEqual(new Set(['hasLamp']));
-    const tea = draw(drinks, lamp.run, 0);
+    expect(lamp.draw.run.facts).toEqual(new Set(['hasLamp']));
+    const tea = draw(drinks, lamp.draw.run, 0);
     expect(previewWheel(project, tools, tea)).toEqual(preview);
     const clear = draw(weather, tea, 0);
     const again = previewWheel(project, tools, clear);
     expect(again.items).toEqual(pending.items);
     expect(again.excluded.get('horn')).toMatch(/海况.*未抽中.*起雾/);
     expect(clear.results).toEqual(new Map([['sea', 'clear'], ['tools', 'lamp'], ['drinks', 'tea']]));
-    expect(clear.facts).toEqual(lamp.run.facts);
+    expect(clear.facts).toEqual(lamp.draw.run.facts);
     expect(fog).toEqual({ results: new Map([['sea', 'mist']]), facts: new Set(), entityFacts: new Map() });
     expect(start).toEqual(createRun());
     expect(project).toStrictEqual(original);
@@ -80,7 +81,7 @@ describe('自由主持中的资格与结算', () => {
     const preview = previewWheel(project, reply, both);
     expect(preview.items.map(item => item.id)).toEqual(['signal', 'warn']);
     expect(preview.excluded.get('wait')).toMatch(/持有信号旗.*已成立/);
-    const after = resolveWheel(project, reply, both, preview, 0).run;
+    const after = draw(reply, both, 0);
     expect(after.facts).toEqual(new Set(['hasLamp']));
     expect(both.facts.has('hasFlag')).toBe(true);
     expect(previewWheel(project, reply, after).items.map(item => item.id)).toEqual(['wait']);
@@ -127,9 +128,10 @@ describe('自由主持中的资格与结算', () => {
     project.rules = project.rules.filter(rule => rule.itemId === 'signal');
     project.rules.push({ id: 'grant', itemId: 'signal', kind: 'set', factId: 'hasLamp', value: true });
     const run = createRun();
-    const preview = previewWheel(project, reply, run);
-    expect(analyze(preview.items)).toEqual({ ok: false, reason });
-    expect(() => resolveWheel(project, reply, run, preview, 0)).toThrow(reason);
+    const pending = startDraw(project, reply, run);
+    expect(analyze(pending.preview.items)).toEqual({ ok: false, reason });
+    expect(pending.status).toBe('blocked');
+    expect(() => drawNext(pending, () => 0)).toThrow(RangeError);
     expect(run).toEqual(createRun());
   });
 });
@@ -146,8 +148,9 @@ describe('规则工程解析', () => {
     expect(project).toStrictEqual(opened);
     const legacy = parseProject({ version: 1, wheels: [weather] });
     const run = createRun();
-    const preview = previewWheel(legacy, legacy.wheels[0], run);
-    expect(resolveWheel(legacy, legacy.wheels[0], run, preview, 0.75).item.id).toBe('mist');
+    const direct = drawNext(startDraw(legacy, legacy.wheels[0], run), () => 0.75);
+    expect(direct.item.id).toBe('mist');
+    expect(direct.draw.run.results.get('sea')).toBe('mist');
   });
 
   const { project } = story();
@@ -164,6 +167,7 @@ describe('规则工程解析', () => {
     { rules: [{ ...set, value: 1 }] }, { rules: [{ ...result, mode: 'maybe' }] },
     { rules: [{ ...fact, mode: undefined }] }, { rules: [{ ...fact, value: true }] },
     { rules: [{ ...set, mode: 'exclude' }] }, { rules: [{ ...result, factId: 'hasFlag' }] },
+    { rules: [{ id: 'retry', kind: 'redraw', itemId: 'lamp', factId: 'hasLamp', when: true, remove: true }] },
   ])('拒绝错误字段或失效引用 %j', (changes) => {
     expect(() => parseProject({ ...project, ...changes })).toThrow(TypeError);
   });

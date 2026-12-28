@@ -46,6 +46,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
   const hasConditions = [...groups.values()].some((rules) => rules.some((rule) => rule.kind !== 'set'));
   const simulation = hasConditions ? assumption : undefined;
   const preview = previewWheel(project, wheel, simulation ?? run, targetId);
+  const probabilityLabel = preview.redraw?.size ? (simulation ? '预览首抽概率' : '首抽概率') : (simulation ? '预览概率' : '实际概率');
   const changeRules: ChangeRules = (rules, facts) => {
     setAssumption(undefined);
     onRulesChange(rules, facts);
@@ -95,7 +96,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
           : <p>有按对象记录的事实，请在「流程」中创建对象。</p>)}
         {simulation && <PreviewInputs project={project} groups={groups} run={simulation} targetId={targetId} onChange={setAssumption} />}
         {items.length > 0 && <div className="app-editor-cols app-editor-labels" aria-hidden="true">
-          <span /> <span>选项文字</span> <span>权重</span> <span>{simulation ? '预览概率' : '实际概率'}</span> <span>操作</span>
+          <span /> <span>选项文字</span> <span>权重</span> <span>{probabilityLabel}</span> <span>操作</span>
         </div>}
         <ol className="app-editor-list">
           {items.map((item, index) => {
@@ -104,6 +105,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
             const row = index + 1;
             const rules = groups.get(item.id);
             const reason = preview.excluded.get(item.id);
+            const note = reason ?? (item.weight !== 0 ? preview.redraw?.get(item.id)?.reason : undefined);
             const probability = analysis.ok && !reason ? analysis.probabilities[candidateIndex++] : undefined;
             return (
               <li className="app-editor-cols app-editor-row" key={item.id}>
@@ -128,7 +130,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
                   {inputInvalid && <span className="app-error" id={`weight-error-${row}`}>请填非负数或留空</span>}
                 </label>
                 <span className="app-editor-probability">
-                  <span className="app-visually-hidden">第 {row} 项{simulation ? '预览' : '实际'}概率：</span>
+                  <span className="app-visually-hidden">第 {row} 项{probabilityLabel}：</span>
                   {reason ? '不参与' : probability !== undefined ? formatProbability(probability) : '—'}
                   {probability !== undefined && <span className="app-editor-track" aria-hidden="true">
                     <span style={{ transform: `scaleX(${probability})` }} />
@@ -145,7 +147,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
                   <button type="button" className="app-button app-icon app-danger" title="删除" aria-label={`删除第 ${row} 项`}
                     onClick={() => { setAssumption(undefined); onRemove(item); }}><Trash2 aria-hidden="true" /></button>
                 </div>
-                {reason && <p className="rules-exclusion">{reason}</p>}
+                {note && <p className="rules-exclusion">{note}</p>}
                 {expanded === item.id && <ItemRules project={project} itemId={item.id} rules={rules ?? []}
                   onChange={changeRules} />}
               </li>

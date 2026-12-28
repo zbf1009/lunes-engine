@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { Disc3, Download, Ellipsis, FolderOpen, Library, Maximize, Plus, Save } from 'lucide-react';
-import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { AsideRecord } from './Choice';
+import { LibraryDialog } from './LibraryDialog';
 import {
-  createRun, previewWheel, resolveWheel, startFlow, wheelNeedsTarget,
+  createRun, startFlow, wheelNeedsTarget,
   type FlowCursor, type Project, type Wheel, type WheelItem,
 } from '../core';
 import { Editor } from './Editor';
@@ -12,28 +13,10 @@ import { FlowEditor } from './FlowEditor';
 import { FlowHost } from './FlowHost';
 import { TargetSelect } from './TargetSelect';
 import { changeRules, forgetResult, removalPlan } from './ruleEditing';
-import { Stage } from './Stage';
+import { DrawHost } from './DrawHost';
 import { useProject } from './useProject';
 import { newId, readWeight, wheelNumber, wheelTitle } from './wheelEditing';
 import type { WeightInput } from './wheelEditing';
-
-const WheelLibrary = lazy(() => import('./WheelLibrary').then(({ WheelLibrary }) => ({ default: WheelLibrary })));
-
-class LibraryBoundary extends Component<{ children: ReactNode; onDismiss: () => void }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    if (!this.state.failed) return this.props.children;
-    return <div className="app-file-notice app-error" role="alert">
-      <span>盘库未能加载。请先保存工程，再重新载入页面。</span>
-      <button type="button" className="app-button" onClick={this.props.onDismiss}>关闭提示</button>
-    </div>;
-  }
-}
 
 const initialProject: Project = {
   version: 1,
@@ -61,11 +44,13 @@ export function App() {
   const [entry, setEntry] = useState<FlowCursor>();
   const [audience, setAudience] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
   const [library, setLibrary] = useState<'open' | 'closing'>();
   const libraryButton = useRef<HTMLButtonElement>(null);
   const restoreLibraryFocus = useRef(false);
   const [projectRevision, setProjectRevision] = useState(0);
   const [run, setRun] = useState(createRun);
+  const [asides, setAsides] = useState<AsideRecord[]>([]);
   const [weightInputs, setWeightInputs] = useState<Map<string, WeightInput>>(() => new Map());
   const files = useRef<HTMLDivElement>(null);
   const audienceButton = useRef<HTMLButtonElement>(null);
@@ -75,12 +60,10 @@ export function App() {
   const index = selectedIndex === -1 ? 0 : selectedIndex;
   const wheel = project.wheels[index];
   const invalid = [...weightInputs.values()].some((input) => !input.valid);
-  const locked = busy || writing || !!entry;
+  const locked = busy || writing || !!entry || pending;
   const blocked = locked || invalid;
   const editing = view === 'editor' && wheel !== undefined;
   const onStage = !editing && view !== 'flows';
-  const preview = useMemo(() => onStage && !entry && wheel ? previewWheel(project, wheel, run, targetId) : undefined,
-    [onStage, entry, project, wheel, run, targetId]);
 
   const exitAudience = useCallback(() => {
     restoreAudienceFocus.current = true;
@@ -103,14 +86,14 @@ export function App() {
   }, [audience, exitAudience]);
 
   useEffect(() => {
-    if (!busy && !invalid && !entry) return;
+    if (!busy && !invalid && !entry && !pending) return;
     function stopUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
     }
     window.addEventListener('beforeunload', stopUnload);
     return () => window.removeEventListener('beforeunload', stopUnload);
-  }, [busy, invalid, entry]);
+  }, [busy, invalid, entry, pending]);
 
   // 懒加载被取消或失败时还没有 Dialog，焦点由宿主归还。
   useLayoutEffect(() => {
@@ -197,6 +180,7 @@ export function App() {
 
   function startRun() {
     setRun(createRun());
+    setAsides([]);
     setProjectRevision((revision) => revision + 1);
   }
 
@@ -259,10 +243,16 @@ export function App() {
           <button type="button" className="app-button" onClick={() => saveFile(download)}>
             <Download aria-hidden="true" /> 下载副本
           </button>
-          <button type="button" className="app-button" disabled={blocked || run.results.size + run.facts.size + run.entityFacts.size === 0}
+          {!busy && asides.length > 0 && <details className="aside-records">
+            <summary>本局题外记录（{asides.length}）</summary>
+            <ol>{asides.map((entry, i) => <li key={i}>
+              {entry.title} · 第 {entry.ordinal} 项：{entry.text || '空白选项'}
+            </li>)}</ol>
+          </details>}
+          <button type="button" className="app-button" disabled={blocked || asides.length + run.results.size + run.facts.size + run.entityFacts.size === 0}
             onClick={() => {
               files.current?.hidePopover();
-              if (window.confirm('重新开局？本局结果和事实将清空，工程里的转盘和规则不变。')) startRun();
+              if (window.confirm('重新开局？本局结果、事实和题外记录将清空，工程里的转盘和规则不变。')) startRun();
             }}>重新开局</button>
           {recoveries.map((draft) => (
             <button key={draft.key} type="button" className="app-button" disabled={blocked}
@@ -287,19 +277,18 @@ export function App() {
             setView('stage');
           }} />}
         {onStage && <div className="app-stage" key={projectRevision}>
+          {audience && <div className="stage__exit-area" onClick={exitAudience} aria-hidden="true" />}
           {entry ? <FlowHost project={project} start={entry} run={run} audience={audience} busy={busy}
-            onResolve={setRun} onBusyChange={setBusy} onExitAudience={exitAudience} onExit={() => setEntry(undefined)} />
-          : wheel && preview ? <>
-            {!audience && wheelNeedsTarget(project, wheel) && <div className="flow-host-bar" inert={busy}>
+            onAside={(record) => setAsides(history => [...history, record])}
+            onResolve={setRun} onBusyChange={setBusy} onExit={() => setEntry(undefined)} />
+          : wheel ? <>
+            {!audience && wheelNeedsTarget(project, wheel) && <div className="flow-host-bar" inert={locked}>
               {project.entities?.length ? <TargetSelect project={project} targetId={targetId} onTarget={setTargetId} /> :
                 <button type="button" className="app-button" onClick={() => setView('flows')}>前往流程创建对象</button>}
             </div>}
-            <Stage key={JSON.stringify([wheel.id, targetId])} wheel={wheel} preview={preview} audience={audience}
-              onBusyChange={setBusy} onExitAudience={exitAudience} onDraw={() => {
-                const next = resolveWheel(project, wheel, run, preview, Math.random(), targetId);
-                setRun(next.run);
-                return next.item;
-              }} />
+            <DrawHost key={JSON.stringify([wheel.id, targetId])} project={project} wheel={wheel} run={run}
+              targetId={targetId} audience={audience} busy={busy} onResolve={setRun} onPending={setPending}
+              onBusyChange={setBusy} />
           </> : (
             <section className="app-empty" aria-labelledby="empty-title">
               <h1 id="empty-title">还没有转盘</h1>
@@ -318,20 +307,11 @@ export function App() {
             }} onRemove={removeItem} onDiscardInvalid={discardInvalid} onBack={() => select(wheel.id, 'stage')} />
         )}
       </main>
-      {library && <LibraryBoundary onDismiss={dismissLoad}>
-        <Suspense fallback={<div className="app-file-notice" onKeyDown={(event) => {
-          if (event.key === 'Escape') dismissLoad();
-        }}>
-          <span role="status">正在加载盘库…</span>
-          <button type="button" className="app-button" autoFocus onClick={dismissLoad}>取消</button>
-        </div>}>
-          <WheelLibrary open={library === 'open'} returnFocus={libraryButton} wheels={project.wheels}
-            selectedId={wheel?.id} onClose={() => setLibrary('closing')}
-            onClosed={() => setLibrary((current) => current === 'closing' ? undefined : current)}
-            onSelect={(id) => select(id, 'stage')} onCreate={() => addWheel()} onCopy={addWheel}
-            onRename={(entry, title) => editWheel({ ...entry, title })} onDelete={deleteWheel} />
-        </Suspense>
-      </LibraryBoundary>}
+      {library && <LibraryDialog open={library === 'open'} returnFocus={libraryButton} wheels={project.wheels}
+        selectedId={wheel?.id} onClose={() => setLibrary('closing')} onDismiss={dismissLoad}
+        onClosed={() => setLibrary((current) => current === 'closing' ? undefined : current)}
+        onSelect={(id) => select(id, 'stage')} edit={{ onCreate: () => addWheel(), onCopy: addWheel,
+          onRename: (entry, title) => editWheel({ ...entry, title }), onDelete: deleteWheel }} />}
     </div>
   );
 }
