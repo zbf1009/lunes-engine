@@ -343,7 +343,14 @@
 }
 .stage__candidate-probability { color: var(--stage-accent); }
 
-.stage__candidate-name {
+.stage__candidate-reason {
+  grid-column: 2 / -1;
+  margin-block-start: -.375rem;
+  color: var(--stage-muted);
+}
+
+.stage__candidate-name,
+.stage__candidate-reason {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

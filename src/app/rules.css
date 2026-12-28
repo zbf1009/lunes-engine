@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+
+.app-editor-tools, .rules-line, .rules-name { display: flex; align-items: center; gap: 8px; }
+.app-editor-tools { justify-content: space-between; }
+.app-editor-tools .app-button, .rules-panel > .app-button, .rules-facts summary { color: var(--app-accent); }
+.app-editor-tools [aria-pressed="true"], .app-button.rules-toggle[aria-expanded="true"] { background: var(--app-tint); }
+.app-button.rules-toggle { min-width: 60px; padding-inline: 6px; color: var(--app-muted); }
+.app-button.rules-toggle[data-active] { color: var(--app-accent); font-weight: 650; }
+.rules-panel, .rules-exclusion { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; }
+.rules-exclusion { margin: 5px 0; color: var(--app-muted); line-height: 1.5; }
+.rules-panel { padding: 10px 0 4px; }
+.rules-panel p, .rules-preview p, .rules-facts p {
+  margin: 0 0 8px;
+  font-size: .875rem;
+  color: var(--app-muted);
+  line-height: 1.55;
+}
+.rules-form, .rules-preview { padding: 14px 16px; background: var(--app-quiet); border-radius: var(--app-radius); }
+.rules-preview { margin-bottom: 16px; }
+.rules-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 12px;
+}
+.rules-fields label { min-width: 0; font-size: .875rem; overflow-wrap: anywhere; }
+.rules-fields .app-input { margin-top: 5px; font-family: inherit; text-overflow: ellipsis; }
+.rules-form .rules-line { margin-top: 12px; color: var(--app-muted); }
+.rules-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rules-line > .app-button { flex: none; }
+.rules-facts { margin-top: 22px; font-size: .875rem; border-top: 1px solid var(--app-rule); }
+.rules-facts summary { padding-block: 14px; cursor: pointer; font-weight: 600; }
+.rules-facts .rules-line { margin-top: 8px; }
+.rules-name { flex: 2; min-width: 0; }
+@media (max-width: 500px) {
+  .rules-panel, .rules-exclusion { grid-column: 1 / -1; }
+  .rules-form .rules-line { flex-wrap: wrap; justify-content: flex-end; }
+  .rules-form .rules-line > span { flex: 1 0 100%; }
+  .rules-form, .rules-preview { padding: 12px; }
+}

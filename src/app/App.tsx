@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { Disc3, Download, Ellipsis, FolderOpen, Library, Maximize, Plus, Save } from 'lucide-react';
-import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Project, Wheel, WheelItem } from '../core';
+import { createRun, previewWheel, resolveWheel, type Project, type Wheel, type WheelItem } from '../core';
 import { Editor } from './Editor';
+import { forgetResult, removalPlan } from './ruleEditing';
 import { Stage } from './Stage';
 import { useProject } from './useProject';
-import { newId, readWeight, wheelNumber } from './wheelEditing';
+import { newId, readWeight, wheelNumber, wheelTitle } from './wheelEditing';
 import type { WeightInput } from './wheelEditing';
 
 const WheelLibrary = lazy(() => import('./WheelLibrary').then(({ WheelLibrary }) => ({ default: WheelLibrary })));
@@ -55,6 +56,7 @@ export function App() {
   const libraryButton = useRef<HTMLButtonElement>(null);
   const restoreLibraryFocus = useRef(false);
   const [projectRevision, setProjectRevision] = useState(0);
+  const [run, setRun] = useState(createRun);
   const [weightInputs, setWeightInputs] = useState<Map<string, WeightInput>>(() => new Map());
   const files = useRef<HTMLDivElement>(null);
   const audienceButton = useRef<HTMLButtonElement>(null);
@@ -67,6 +69,8 @@ export function App() {
   const locked = busy || writing;
   const blocked = locked || invalid;
   const editing = view === 'editor' && wheel !== undefined;
+  const preview = useMemo(() => !editing && wheel ? previewWheel(project, wheel, run) : undefined,
+    [editing, project, wheel, run]);
 
   const exitAudience = useCallback(() => {
     restoreAudienceFocus.current = true;
@@ -111,10 +115,10 @@ export function App() {
     setLibrary(undefined);
   }
 
-  function editWheel(next: Wheel) {
-    const wheels = project.wheels.slice();
+  function editWheel(next: Wheel, base = project) {
+    const wheels = base.wheels.slice();
     wheels[wheels.findIndex((entry) => entry.id === next.id)] = next;
-    update({ ...project, wheels });
+    update({ ...base, wheels });
   }
 
   function setWeight(id: string, text: string) {
@@ -149,16 +153,37 @@ export function App() {
 
   function deleteWheel(removed: Wheel) {
     const at = project.wheels.findIndex((entry) => entry.id === removed.id);
+    const plan = removalPlan(project, removed);
+    if (!window.confirm(`删除「${wheelTitle(removed)}」（${wheelNumber(removed, at)}）？\n${plan.impact || '此操作会从当前工程移除这个转盘。'}`)) return false;
     const wheels = project.wheels.filter((entry) => entry.id !== removed.id);
-    update({ ...project, wheels });
+    update({ ...plan.project, wheels });
+    setRun(forgetResult(run, removed.id));
     if (wheel?.id === removed.id) select((wheels[at] ?? wheels[at - 1])?.id, view);
+    return true;
+  }
+
+  function removeItem(item: WheelItem) {
+    const plan = removalPlan(project, wheel, item);
+    if (plan.impact && !window.confirm(`删除「${item.text || '空白选项'}」？\n${plan.impact}`)) return;
+    if (weightInputs.has(item.id)) {
+      const next = new Map(weightInputs);
+      next.delete(item.id);
+      setWeightInputs(next);
+    }
+    editWheel({ ...wheel, items: wheel.items.filter((entry) => entry.id !== item.id) }, plan.project);
+    setRun(forgetResult(run, wheel.id, item.id));
+  }
+
+  function startRun() {
+    setRun(createRun());
+    setProjectRevision((revision) => revision + 1);
   }
 
   async function openFile(action = open) {
     files.current?.hidePopover();
     if (await action()) {
       select(undefined, 'stage');
-      setProjectRevision((revision) => revision + 1);
+      startRun();
     }
   }
 
@@ -209,6 +234,11 @@ export function App() {
           <button type="button" className="app-button" onClick={() => saveFile(download)}>
             <Download aria-hidden="true" /> 下载副本
           </button>
+          <button type="button" className="app-button" disabled={blocked || run.results.size + run.facts.size === 0}
+            onClick={() => {
+              files.current?.hidePopover();
+              if (window.confirm('重新开局？本局结果和事实将清空，工程里的转盘和规则不变。')) startRun();
+            }}>重新开局</button>
           {recoveries.map((draft) => (
             <button key={draft.key} type="button" className="app-button" disabled={blocked}
               onClick={() => { void openFile(() => recover(draft)); }}>
@@ -226,7 +256,12 @@ export function App() {
       )}
       <main className="app-main" inert={library === 'open' || (writing && !editing)}>
         {!editing && <div className="app-stage" key={projectRevision}>
-          {wheel ? <Stage key={wheel.id} wheel={wheel} audience={audience} onBusyChange={setBusy} onExitAudience={exitAudience} /> : (
+          {wheel && preview ? <Stage key={wheel.id} wheel={wheel} preview={preview} audience={audience}
+            onBusyChange={setBusy} onExitAudience={exitAudience} onDraw={() => {
+              const next = resolveWheel(project, wheel, run, preview, Math.random());
+              setRun(next.run);
+              return next.item;
+            }} /> : (
             <section className="app-empty" aria-labelledby="empty-title">
               <h1 id="empty-title">还没有转盘</h1>
               <p>新建一个转盘，添加选项后就能开始。</p>
@@ -235,17 +270,14 @@ export function App() {
           )}
         </div>}
         {editing && (
-          <Editor key={wheel.id} wheel={wheel} number={wheelNumber(wheel, index)} weightInputs={weightInputs}
+          <Editor key={`${projectRevision}:${wheel.id}`} wheel={wheel} number={wheelNumber(wheel, index)} weightInputs={weightInputs}
             invalid={invalid} onEdit={editWheel} onWeightChange={setWeight} status={error ? '' : fileMessage}
-            onRemove={(id) => {
-              setWeightInputs((inputs) => {
-                if (!inputs.has(id)) return inputs;
-                const next = new Map(inputs);
-                next.delete(id);
-                return next;
-              });
-              editWheel({ ...wheel, items: wheel.items.filter((item) => item.id !== id) });
-            }} onDiscardInvalid={discardInvalid} onBack={() => select(wheel.id, 'stage')} />
+            project={project} run={run} onRulesChange={(rules, facts) => {
+              update({ version: 2, wheels: project.wheels, rules, facts });
+              if (facts.length < (project.facts?.length ?? 0)) {
+                setRun({ ...run, facts: new Set(facts.filter((fact) => run.facts.has(fact.id)).map((fact) => fact.id)) });
+              }
+            }} onRemove={removeItem} onDiscardInvalid={discardInvalid} onBack={() => select(wheel.id, 'stage')} />
         )}
       </main>
       {library && <LibraryBoundary onDismiss={dismissLoad}>

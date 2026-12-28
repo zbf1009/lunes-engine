@@ -72,7 +72,7 @@ describe('指针聚焦窗', () => {
   });
 
   it('高速和不可读减速阶段无候选；暂停、可读减速、停稳都只认实际指针', () => {
-    const spin = startWheelSpin(layout, -sectors[0].center, 0, () => .99, false, .5)!;
+    const spin = startWheelSpin(layout, -sectors[0].center, 0, () => layout.items[4], false, .5)!;
     expect(focusAt(spin, 0)).toBeUndefined();
     expect(focusAt(spin, 420)).toBeUndefined();
 
@@ -86,7 +86,7 @@ describe('指针聚焦窗', () => {
   });
 
   it('减少动效时也不在揭晓前展示目标', () => {
-    const spin = startWheelSpin(layout, -sectors[0].center, 0, () => .99, true, .5)!;
+    const spin = startWheelSpin(layout, -sectors[0].center, 0, () => layout.items[4], true, .5)!;
     expect(focusAt(spin, 999)).toBeUndefined();
     expect(focusAt(spin, 1_000)?.item.id).toBe('echo-b');
   });

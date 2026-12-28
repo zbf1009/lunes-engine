@@ -2,7 +2,7 @@
 
 import { Pause, Play, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { Wheel } from '../core/index';
+import type { Wheel, WheelItem, WheelPreview } from '../core/index';
 import { StageCandidates, StageDetails } from './StageDetails';
 import { pointerFocus, StageFocusPane, type FocusPainter } from './StageFocusPane';
 import {
@@ -18,6 +18,8 @@ import './stageFocus.css';
 
 type StageProps = {
   wheel: Wheel;
+  preview: WheelPreview;
+  onDraw: () => WheelItem;
   audience: boolean;
   onBusyChange: (busy: boolean) => void;
   onExitAudience: () => void;
@@ -34,8 +36,7 @@ function label(sector: WheelSector, { mode, size }: WheelLabels) {
   ))}</text>;
 }
 
-export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StageProps) {
-  const layout = useMemo(() => layoutWheel(wheel.items), [wheel.items]);
+export function Stage({ wheel, preview, onDraw, audience, onBusyChange, onExitAudience }: StageProps) {
   const [spin, setSpin] = useState<WheelSpin | null>(null);
   const currentSpin = useRef<WheelSpin | null>(null);
   const face = useRef<SVGSVGElement>(null);
@@ -47,18 +48,21 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
   const [legendOverflows, setLegendOverflows] = useState(false);
   const [labels, setLabels] = useState<WheelLabels>({ mode: 'none', size: 0 });
 
-  const active = spin && (spin.status !== 'settled' || spin.plan.layout === layout) ? spin : null;
+  // 起转时已结算。停稳后盘面仍保留本次快照，主持说明和下一抽才使用新资格。
+  const active = spin && (spin.status !== 'settled' || spin.plan.layout.items === wheel.items) ? spin : null;
+  const busy = active !== null && active.status !== 'settled';
+  const playingLayout = busy ? active.plan.layout : null;
+  const layout = useMemo(() => playingLayout ?? layoutWheel(wheel.items, preview), [playingLayout, wheel.items, preview]);
   const shownLayout = active?.plan.layout ?? layout;
   const sectors = shownLayout.sectors;
-  const canSpin = sectors.length > 0;
-  const restingRotation = canSpin ? -sectors[0].center : 0;
   const count = sectors.length;
+  const canSpin = layout.sectors.length > 0;
+  const restingRotation = count ? -sectors[0].center : 0;
   const path = useMemo(() => count ? sectorPath(count, innerRadius) : '', [count]);
   const bud = useMemo(() => count ? sectorPath(count, 10) : '', [count]);
   const stagger = 280 / Math.max(7, count - 1);
-  const busy = active !== null && active.status !== 'settled';
   const stopping = active?.status === 'stopping';
-  const legend = canSpin && (labels.mode === 'numbers' || labels.mode === 'none');
+  const legend = count > 0 && (labels.mode === 'numbers' || labels.mode === 'none');
   const focused = legend && legendOverflows;
 
   useLayoutEffect(() => {
@@ -75,10 +79,10 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
     observer.observe(box);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [legend, shownLayout.items]);
+  }, [legend, sectors]);
 
   useLayoutEffect(() => {
-    if (!canSpin) return;
+    if (!sectors.length) return;
     const svg = face.current!;
     const measure = document.createElement('canvas').getContext('2d');
     if (!measure) return;
@@ -107,7 +111,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
     observer.observe(svg);
     void document.fonts.ready.then(() => { if (mounted) measureLabels(); });
     return () => { mounted = false; observer.disconnect(); };
-  }, [canSpin, sectors]);
+  }, [sectors]);
 
   const updateSpin = useCallback((next: WheelSpin) => {
     const previous = currentSpin.current;
@@ -128,11 +132,11 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
       return;
     }
     if (!canSpin) return;
-    const rotation = previous?.plan.layout === layout ? wheelFrame(previous, now).rotation : restingRotation;
+    const rotation = previous?.plan.layout.items === layout.items ? previous.rotation : restingRotation;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const next = startWheelSpin(layout, rotation, now, Math.random, reduce, Math.random());
+    const next = startWheelSpin(layout, rotation, now, onDraw, reduce, Math.random());
     if (next) updateSpin(next);
-  }, [canSpin, layout, restingRotation, updateSpin]);
+  }, [canSpin, layout, onDraw, restingRotation, updateSpin]);
 
   const stop = () => {
     const previous = currentSpin.current;
@@ -206,7 +210,8 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
   const lastFrame = active?.status === 'settled' ? wheelFrame(active, 0) : null;
   const result = lastFrame?.phase === 'settled' ? lastFrame.result : null;
   const action = stopping ? '减速中' : active?.status === 'running' ? '暂停' :
-    active?.status === 'paused' ? '继续' : result ? '再转一次' : '旋转';
+    active?.status === 'paused' ? '继续' : !result ? '旋转' : canSpin ? '再转一次' :
+      layout.unavailable === 'zero' ? '下次权重全零' : layout.unavailable === 'invalid' ? '下次权重无效' : '下次无候选';
   const ActionIcon = stopping ? Square : active?.status === 'running' ? Pause : result ? RotateCcw : Play;
   const wheelName = wheel.title.trim() ? wheel.title : '未命名转盘';
   const sceneClass = `stage__scene${legend ? ' stage__scene--legend' : ''}${focused ? ' stage__scene--focused' : ''}`;
@@ -216,12 +221,12 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
     <section className={audience ? 'stage stage--audience' : 'stage'} aria-label="转盘舞台">
       <header className="stage__heading">
         <h1>{wheelName}</h1>
-        {!audience && canSpin && <StageDetails layout={shownLayout} probabilities />}
+        {!audience && layout.items.length > 0 && <StageDetails layout={layout} probabilities next={!!result} />}
       </header>
       <div className={sceneClass}>
         <div className="stage__wheel">
           <svg ref={face} viewBox={`${-viewSize / 2} ${-viewSize / 2} ${viewSize} ${viewSize}`} aria-hidden="true"
-            data-enter={canSpin && !active ? '' : undefined} data-interactive={interactive ? '' : undefined}
+            data-enter={count && !active ? '' : undefined} data-interactive={interactive ? '' : undefined}
             onClick={interactive ? operate : undefined}>
             <g ref={rotor} fontSize={labels.size} className="stage__face" data-labels={labels.mode}
               style={{ '--bud': `path("${bud}")` } as CSSProperties}>
@@ -236,7 +241,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
                 </g>
               ))}
             </g>
-            {canSpin ? <path className="stage__pointer" d={`M0 -198V${-pointerRadius}`} pathLength={1}
+            {count ? <path className="stage__pointer" d={`M0 -198V${-pointerRadius}`} pathLength={1}
               strokeWidth={Math.min(5, 240 / count)} style={{ animationDelay: `${240 + (count - 1) * stagger}ms` }} />
               : <circle className="stage__empty" r={wheelRadius} />}
           </svg>
@@ -248,9 +253,10 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
               <span>抽中{result.sameName || legend ? ` · 第 ${result.ordinal} 项` : ''}</span>
               <strong>{result.item.text}</strong>
             </div>}
-            {!canSpin && <p className="stage__unavailable">
+            {!count && <p className="stage__unavailable">
               {shownLayout.unavailable === 'invalid' ? '不支持当前权重或权重比例，请调整后再转' :
-                shownLayout.unavailable === 'zero' ? '所有选项的权重都是 0，无法抽取' : '还没有选项，无法抽取'}
+                shownLayout.unavailable === 'excluded' ? '没有符合条件的选项，无法抽取' :
+                shownLayout.unavailable === 'zero' ? '符合条件的选项权重都是 0，无法抽取' : '还没有选项，无法抽取'}
             </p>}
           </div>
         </div>
@@ -263,7 +269,7 @@ export function Stage({ wheel, audience, onBusyChange, onExitAudience }: StagePr
               <Square size={15} aria-hidden="true" />停盘
             </button>}
           </>}
-          {canSpin && (!audience || legend) && <StageDetails layout={shownLayout} />}
+          {count > 0 && (!audience || legend) && <StageDetails layout={shownLayout} />}
         </div>
         {legend && <aside ref={legendBox} className="stage__legend" aria-label={focused ? '指针聚焦窗' : '候选一览'}>
           <div ref={legendList} className="stage__legend-list" style={focused ? { visibility: 'hidden' } : undefined}>
