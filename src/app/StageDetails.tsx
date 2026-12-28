@@ -26,6 +26,8 @@ function StageProbabilities({ layout }: { layout: WheelLayout }) {
     {layout.items.map((item, index) => {
       const reason = layout.excluded.get(item.id);
       const probability = reason === undefined ? layout.probabilities?.[eligibleIndex++] : undefined;
+      const adjustment = !reason && layout.adjustments?.get(item.id);
+      const redraw = !reason && layout.redraw?.get(item.id);
       return <li key={item.id}>
         <span className="stage__candidate-ordinal">{index + 1}</span>
         <span className="stage__candidate-name">{item.text}</span>
@@ -34,6 +36,8 @@ function StageProbabilities({ layout }: { layout: WheelLayout }) {
             item.weight === 0 ? '权重为 0' : '无法抽取'}
         </span>
         {reason !== undefined && <span className="stage__candidate-reason">{reason}</span>}
+        {adjustment && <span className="stage__candidate-reason">{adjustment}</span>}
+        {redraw && <span className="stage__candidate-reason">{redraw.reason}</span>}
       </li>;
     })}
   </ol>;

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { FlowCursor, Project, RunState } from '../core';
-import type { AsideRecord } from './Choice';
+import type { RunRecord } from './RunLog';
 import { DrawHost } from './DrawHost';
 import { entityLabel } from './TargetSelect';
 
@@ -14,11 +14,11 @@ interface FlowHostProps {
   busy: boolean;
   onResolve: (run: RunState) => void;
   onBusyChange: (busy: boolean) => void;
-  onAside: (record: AsideRecord) => void;
+  onRecord: (record: RunRecord) => void;
   onExit: () => void;
 }
 
-export function FlowHost({ project, start, run, audience, busy, onResolve, onBusyChange, onAside, onExit }: FlowHostProps) {
+export function FlowHost({ project, start, run, audience, busy, onResolve, onBusyChange, onRecord, onExit }: FlowHostProps) {
   const [position, setPosition] = useState({ cursor: start, turn: 0 });
   const { cursor, turn } = position;
   const flow = cursor.flows.get(cursor.flowId)!;
@@ -41,7 +41,7 @@ export function FlowHost({ project, start, run, audience, busy, onResolve, onBus
       }}>退出流程</button>
     </div>}
     <DrawHost key={turn} project={project} wheel={wheel} run={run} targetId={cursor.targetId}
-      flow={{ cursor, advance, onAside }} choose={step.kind === 'wheel' ? step.choose : undefined}
+      flow={{ cursor, advance }} choose={step.kind === 'wheel' ? step.choose : undefined} onRecord={onRecord}
       audience={audience} busy={busy} onResolve={onResolve} onBusyChange={onBusyChange} />
   </>;
 }

@@ -8,8 +8,11 @@ function targetCheck(project: FlowProject) {
   const items = new Set<string>();
   const facts = new Set<string>();
   for (const fact of project.facts) if (fact.scope === 'target') facts.add(fact.id);
+  const stats = new Set<string>();
+  if (project.stats) for (const stat of project.stats) if (stat.scope === 'target') stats.add(stat.id);
   for (const rule of project.rules) {
-    if (rule.kind !== 'result' && facts.has(rule.factId)) items.add(rule.itemId);
+    if ('factId' in rule && facts.has(rule.factId)) items.add(rule.itemId);
+    if (rule.kind === 'gain' && stats.has(rule.statId)) items.add(rule.itemId);
   }
   return (wheel: Wheel) => items.size > 0 && wheel.items.some(item => items.has(item.id));
 }

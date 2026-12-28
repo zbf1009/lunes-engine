@@ -21,6 +21,9 @@
 .draw-note { justify-content: center; padding-inline: var(--app-gutter); font-size: .875rem; }
 .draw-note > span { max-height: 5em; overflow: auto; overflow-wrap: anywhere; }
 .draw-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.aside-records { margin: 0 12px; font-size: .875rem; overflow-wrap: anywhere; }
-.aside-records summary { padding: 10px 0; cursor: pointer; }
-.aside-records ol { padding-inline-start: 1.25rem; line-height: 1.6; }
+.run-records { margin: 0 12px; font-size: .875rem; overflow-wrap: anywhere; }
+.run-records summary { padding: 10px 0; cursor: pointer; }
+.run-records ol { padding-inline-start: 1.75rem; line-height: 1.6; }
+.run-records small, .run-records p { display: block; color: var(--app-muted); }
+.run-records li { padding: 10px 0; border-top: 1px solid var(--app-rule); }
+.run-records button { margin-top: 6px; }

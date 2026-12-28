@@ -16,6 +16,8 @@ export type WheelLayout = {
   items: readonly WheelItem[];
   excluded: ReadonlyMap<string, string>;
   probabilities?: readonly number[];
+  adjustments?: ReadonlyMap<string, string>;
+  redraw?: WheelPreview['redraw'];
   sectors: readonly WheelSector[];
   nonProportional: boolean;
   unavailable?: 'empty' | 'excluded' | 'invalid' | 'zero';
@@ -27,9 +29,10 @@ export function layoutWheel(items: readonly WheelItem[], preview?: WheelPreview)
   const eligible = preview?.items ?? items;
   const excluded = preview?.excluded ?? noExclusions;
   const availability = analyze(eligible);
+  const { adjustments, redraw } = preview ?? {};
   if (!availability.ok) {
     const unavailable = availability.reason === 'empty' && excluded.size ? 'excluded' : availability.reason;
-    return { items, excluded, sectors: [], nonProportional: false, unavailable };
+    return { items, excluded, adjustments, redraw, sectors: [], nonProportional: false, unavailable };
   }
 
   const names = new Map<string, number>();
@@ -54,7 +57,7 @@ export function layoutWheel(items: readonly WheelItem[], preview?: WheelPreview)
     const end = (index + 1) * 360 / count;
     sectors.push({ item, index, ordinal: i + 1, start, end, center: (start + end) / 2, sameName: names.get(item.text)! > 1 });
   }
-  return { items, excluded, probabilities: availability.probabilities, sectors, nonProportional };
+  return { items, excluded, adjustments, redraw, probabilities: availability.probabilities, sectors, nonProportional };
 }
 
 function wrap(degrees: number): number {

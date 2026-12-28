@@ -3,7 +3,7 @@
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, previewWheel, type Project, type RunState, type Wheel, type WheelItem } from '../core';
-import { FactList, ItemRules, PreviewInputs, type ChangeRules } from './RuleEditor';
+import { RuleValues, ItemRules, PreviewInputs, type ChangeRules } from './RuleEditor';
 import { rulesForWheel } from './ruleEditing';
 import { TargetSelect } from './TargetSelect';
 import { formatProbability } from './formatProbability';
@@ -43,13 +43,15 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
   useEffect(() => { heading.current?.focus(); }, []);
   const { items } = wheel;
   const groups = useMemo(() => rulesForWheel(project, wheel), [project, wheel]);
-  const hasConditions = [...groups.values()].some((rules) => rules.some((rule) => rule.kind !== 'set'));
+  const hasConditions = [...groups.values()].some((rules) => rules.some(({ kind }) =>
+    kind === 'result' || kind === 'fact' || kind === 'redraw' || kind === 'boost'));
+  const hasTarget = project.facts?.some((fact) => fact.scope === 'target') || project.stats?.some((stat) => stat.scope === 'target');
   const simulation = hasConditions ? assumption : undefined;
   const preview = previewWheel(project, wheel, simulation ?? run, targetId);
   const probabilityLabel = preview.redraw?.size ? (simulation ? '预览首抽概率' : '首抽概率') : (simulation ? '预览概率' : '实际概率');
-  const changeRules: ChangeRules = (rules, facts) => {
+  const changeRules: ChangeRules = (rules, facts, stats) => {
     setAssumption(undefined);
-    onRulesChange(rules, facts);
+    onRulesChange(rules, facts, stats);
   };
   const analysis = invalid ? { ok: false, reason: 'invalid' } as const : analyze(preview.items);
   let candidateIndex = 0;
@@ -91,9 +93,9 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
             onClick={() => setAssumption(simulation ? undefined : run)}>{simulation ? '结束预览' : '预览条件'}</button>}
         </div>
         <p id="weight-guide">权重留空按 1 计算，填 0 则不参与抽取。选项文字可以手动换行。</p>
-        {project.facts?.some((fact) => fact.scope === 'target') && (project.entities?.length
+        {hasTarget && (project.entities?.length
           ? <TargetSelect project={project} targetId={targetId} onTarget={(id) => { setAssumption(undefined); onTarget(id); }} />
-          : <p>有按对象记录的事实，请在「流程」中创建对象。</p>)}
+          : <p>有按对象记录的事实或数值，请在「流程」中创建对象。</p>)}
         {simulation && <PreviewInputs project={project} groups={groups} run={simulation} targetId={targetId} onChange={setAssumption} />}
         {items.length > 0 && <div className="app-editor-cols app-editor-labels" aria-hidden="true">
           <span /> <span>选项文字</span> <span>权重</span> <span>{probabilityLabel}</span> <span>操作</span>
@@ -106,6 +108,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
             const rules = groups.get(item.id);
             const reason = preview.excluded.get(item.id);
             const note = reason ?? (item.weight !== 0 ? preview.redraw?.get(item.id)?.reason : undefined);
+            const adjustment = inputInvalid ? undefined : preview.adjustments?.get(item.id);
             const probability = analysis.ok && !reason ? analysis.probabilities[candidateIndex++] : undefined;
             return (
               <li className="app-editor-cols app-editor-row" key={item.id}>
@@ -148,6 +151,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
                     onClick={() => { setAssumption(undefined); onRemove(item); }}><Trash2 aria-hidden="true" /></button>
                 </div>
                 {note && <p className="rules-exclusion">{note}</p>}
+                {adjustment && <p className="rules-exclusion">{simulation ? '预览' : '临时'}{adjustment}</p>}
                 {expanded === item.id && <ItemRules project={project} itemId={item.id} rules={rules ?? []}
                   onChange={changeRules} />}
               </li>
@@ -165,7 +169,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
           <Plus aria-hidden="true" /> 添加选项
         </button>
       </div>
-      <FactList project={project} run={run} targetId={targetId} onChange={changeRules} />
+      <RuleValues project={project} run={run} targetId={targetId} onChange={changeRules} />
       {status && <p className="app-editor-status" role="status">{status}</p>}
     </section>
   );

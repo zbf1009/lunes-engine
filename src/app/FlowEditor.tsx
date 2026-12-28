@@ -3,7 +3,7 @@
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flowProblem, type Flow, type FlowStep, type Project, type RunState } from '../core';
-import { readChoiceCount } from './ruleEditing';
+import { readChoiceCount, statValue } from './ruleEditing';
 import { entityLabel, TargetSelect } from './TargetSelect';
 import { newId, wheelNumber, wheelTitle } from './wheelEditing';
 import './flowEditor.css';
@@ -200,7 +200,7 @@ export function FlowEditor({ project, run, onEdit, onStart, selection, onSelect,
   });
 
   function edit(patch: Partial<Pick<FlowProject, 'flows' | 'entities'>>) {
-    onEdit({ version: 3, wheels, rules, facts, flows, entities, ...patch });
+    onEdit({ ...project, version: 3, wheels, rules, facts, flows, entities, ...patch });
   }
 
   function updateFlow(next: Flow) {
@@ -265,7 +265,10 @@ export function FlowEditor({ project, run, onEdit, onStart, selection, onSelect,
           onClick={() => onStart(flow.id, targetId)}>开始主持</button>
       </div>
       <div className="app-editor-note" role="status">
-        {targetId ? `本局持有的事实：${names.join('、') || '暂无'}` : '未指定对象。涉及对象事实的步骤需要指定对象。'}
+        {targetId ? `本局持有的事实：${names.join('、') || '暂无'}` : '未指定对象。涉及按对象记录的事实或数值时，需要指定对象。'}
+        {!!project.stats?.length && <div>本局数值：{project.stats.map((stat, i) =>
+          `${stat.name.trim() || '未命名数值'} · ${i + 1}（${stat.scope === 'target' ? '按对象' : '共享'}）${statValue(stat, run, targetId) ?? '未指定对象'}`
+        ).join('、')}</div>}
       </div>
       {problem && <div className="app-editor-note app-error" role="status">{problem}</div>}
     </div>
@@ -287,7 +290,7 @@ export function FlowEditor({ project, run, onEdit, onStart, selection, onSelect,
             </label>
             <button type="button" className="app-button app-icon app-danger" title="删除对象" aria-label={`删除第 ${i + 1} 个对象`}
               disabled={!!uses} onClick={() => {
-                if (window.confirm(`删除「${entityLabel(entity, i)}」？\n将同时清除该对象本局持有的事实，不影响其他对象。`)) {
+                if (window.confirm(`删除「${entityLabel(entity, i)}」？\n将同时清除该对象本局的事实和数值，不影响其他对象。`)) {
                   edit({ entities: entities.filter((entry) => entry.id !== entity.id) });
                 }
               }}><Trash2 aria-hidden="true" /></button>

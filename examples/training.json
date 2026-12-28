@@ -1,0 +1,43 @@
+{
+  "version": 3,
+  "wheels": [
+    { "id": "practice", "title": "夜航训练", "items": [
+      { "id": "start", "text": "加练两次" },
+      { "id": "star", "text": "辨认星位" },
+      { "id": "tide", "text": "判断潮向" }
+    ] },
+    { "id": "route", "title": "选择航路", "items": [
+      { "id": "east", "text": "绕过东礁" },
+      { "id": "bay", "text": "穿过内湾" }
+    ] },
+    { "id": "sea", "title": "穿越风浪", "items": [
+      { "id": "cross", "text": "稳住航向" },
+      { "id": "drift", "text": "偏离航向" }
+    ] }
+  ],
+  "entities": [{ "id": "navigator", "name": "领航员" }],
+  "stats": [{ "id": "experience", "name": "航海经验", "scope": "target" }],
+  "facts": [
+    { "id": "trained", "name": "参加过训练", "scope": "target" },
+    { "id": "focus", "name": "专注", "scope": "target" }
+  ],
+  "rules": [
+    { "id": "once", "kind": "fact", "itemId": "start", "factId": "trained", "mode": "exclude" },
+    { "id": "begin", "kind": "set", "itemId": "start", "factId": "trained", "value": true },
+    { "id": "alert", "kind": "set", "itemId": "start", "factId": "focus", "value": true },
+    { "id": "extra", "kind": "extra", "itemId": "start", "count": 2 },
+    { "id": "starNeedsTraining", "kind": "fact", "itemId": "star", "factId": "trained", "mode": "require" },
+    { "id": "tideNeedsTraining", "kind": "fact", "itemId": "tide", "factId": "trained", "mode": "require" },
+    { "id": "starGain", "kind": "gain", "itemId": "star", "statId": "experience", "amount": 1 },
+    { "id": "tideGain", "kind": "gain", "itemId": "tide", "statId": "experience", "amount": 1 },
+    { "id": "steady", "kind": "boost", "itemId": "cross", "factId": "focus", "factor": 3 }
+  ],
+  "flows": [
+    { "id": "sail", "name": "夜航", "steps": [
+      { "id": "train", "kind": "wheel", "wheelId": "practice" },
+      { "id": "choose", "kind": "wheel", "wheelId": "route", "choose": 2 },
+      { "id": "first", "kind": "wheel", "wheelId": "sea" },
+      { "id": "second", "kind": "wheel", "wheelId": "sea" }
+    ] }
+  ]
+}
