@@ -3,9 +3,15 @@
 import { Disc3, Download, Ellipsis, FolderOpen, Library, Maximize, Plus, Save } from 'lucide-react';
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { createRun, previewWheel, resolveWheel, type Project, type Wheel, type WheelItem } from '../core';
+import {
+  createRun, previewWheel, resolveWheel, startFlow, wheelNeedsTarget,
+  type FlowCursor, type Project, type Wheel, type WheelItem,
+} from '../core';
 import { Editor } from './Editor';
-import { forgetResult, removalPlan } from './ruleEditing';
+import { FlowEditor } from './FlowEditor';
+import { FlowHost } from './FlowHost';
+import { TargetSelect } from './TargetSelect';
+import { changeRules, forgetResult, removalPlan } from './ruleEditing';
 import { Stage } from './Stage';
 import { useProject } from './useProject';
 import { newId, readWeight, wheelNumber, wheelTitle } from './wheelEditing';
@@ -49,7 +55,10 @@ export function App() {
   const { project, update, open, save, saveAs, download, recover, recoveries,
     status, notice, error, dismissError, writing } = useProject(initialProject);
   const [selection, setSelection] = useState<string>();
-  const [view, setView] = useState<'stage' | 'editor'>('stage');
+  const [view, setView] = useState<'stage' | 'editor' | 'flows'>('stage');
+  const [flowId, setFlowId] = useState<string>();
+  const [targetId, setTargetId] = useState<string>();
+  const [entry, setEntry] = useState<FlowCursor>();
   const [audience, setAudience] = useState(false);
   const [busy, setBusy] = useState(false);
   const [library, setLibrary] = useState<'open' | 'closing'>();
@@ -66,11 +75,12 @@ export function App() {
   const index = selectedIndex === -1 ? 0 : selectedIndex;
   const wheel = project.wheels[index];
   const invalid = [...weightInputs.values()].some((input) => !input.valid);
-  const locked = busy || writing;
+  const locked = busy || writing || !!entry;
   const blocked = locked || invalid;
   const editing = view === 'editor' && wheel !== undefined;
-  const preview = useMemo(() => !editing && wheel ? previewWheel(project, wheel, run) : undefined,
-    [editing, project, wheel, run]);
+  const onStage = !editing && view !== 'flows';
+  const preview = useMemo(() => onStage && !entry && wheel ? previewWheel(project, wheel, run, targetId) : undefined,
+    [onStage, entry, project, wheel, run, targetId]);
 
   const exitAudience = useCallback(() => {
     restoreAudienceFocus.current = true;
@@ -93,14 +103,14 @@ export function App() {
   }, [audience, exitAudience]);
 
   useEffect(() => {
-    if (!busy && !invalid) return;
+    if (!busy && !invalid && !entry) return;
     function stopUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
     }
     window.addEventListener('beforeunload', stopUnload);
     return () => window.removeEventListener('beforeunload', stopUnload);
-  }, [busy, invalid]);
+  }, [busy, invalid, entry]);
 
   // 懒加载被取消或失败时还没有 Dialog，焦点由宿主归还。
   useLayoutEffect(() => {
@@ -138,7 +148,7 @@ export function App() {
     setWeightInputs((inputs) => new Map([...inputs].filter(([, input]) => input.valid)));
   }
 
-  function select(id: string | undefined, page: 'stage' | 'editor') {
+  function select(id: string | undefined, page: typeof view) {
     setSelection(id);
     setWeightInputs(new Map());
     setView(page);
@@ -174,6 +184,17 @@ export function App() {
     setRun(forgetResult(run, wheel.id, item.id));
   }
 
+  function editFlows(next: Extract<Project, { version: 3 }>) {
+    if (next.entities.length < (project.entities?.length ?? 0)) {
+      const remaining = new Set(next.entities.map((entity) => entity.id));
+      if (targetId && !remaining.has(targetId)) setTargetId(undefined);
+      const entityFacts = new Map(run.entityFacts);
+      for (const id of entityFacts.keys()) if (!remaining.has(id)) entityFacts.delete(id);
+      setRun({ ...run, entityFacts });
+    }
+    update(next);
+  }
+
   function startRun() {
     setRun(createRun());
     setProjectRevision((revision) => revision + 1);
@@ -183,6 +204,8 @@ export function App() {
     files.current?.hidePopover();
     if (await action()) {
       select(undefined, 'stage');
+      setFlowId(undefined);
+      setTargetId(undefined);
       startRun();
     }
   }
@@ -195,14 +218,16 @@ export function App() {
   const fileMessage = error || (writing ? '正在处理工程…' : status);
 
   return (
-    <div className={editing ? 'app-shell' : 'app-shell app-hosting'}>
+    <div className={onStage ? 'app-shell app-hosting' : 'app-shell'}>
       {!audience && <header className="app-header" inert={library === 'open'}>
         <span className="app-brand"><Disc3 aria-hidden="true" />轮司 <span>Lunes</span></span>
         <nav className="app-nav" aria-label="工作区">
-          <button type="button" className="app-button" aria-current={!editing ? 'page' : undefined}
+          <button type="button" className="app-button" aria-current={onStage ? 'page' : undefined}
             disabled={blocked} onClick={() => select(wheel?.id, 'stage')}>舞台</button>
           <button type="button" className="app-button" aria-current={editing ? 'page' : undefined}
             disabled={locked || !wheel} onClick={() => setView('editor')}>编辑</button>
+          <button type="button" className="app-button" aria-current={view === 'flows' ? 'page' : undefined}
+            disabled={blocked} onClick={() => select(wheel?.id, 'flows')}>流程</button>
         </nav>
         <div className="app-header-actions">
           <button type="button" className="app-button app-header-tool" aria-label="盘库" title="盘库"
@@ -218,7 +243,7 @@ export function App() {
             popoverTarget="app-files"><Ellipsis aria-hidden="true" /></button>
           <button type="button" className="app-button app-header-tool app-audience" ref={audienceButton}
             aria-label="观众画面" aria-describedby="app-audience-guide" title="观众画面 · 空格或点盘控制；Esc 或点右上角退出"
-            disabled={editing || writing || !wheel} onClick={() => setAudience(true)}>
+            disabled={!onStage || writing || !wheel} onClick={() => setAudience(true)}>
             <Maximize aria-hidden="true" /><span>观众画面</span>
           </button>
           <span className="app-visually-hidden" id="app-audience-guide">空格或点盘控制；Esc 或点右上角退出。</span>
@@ -234,7 +259,7 @@ export function App() {
           <button type="button" className="app-button" onClick={() => saveFile(download)}>
             <Download aria-hidden="true" /> 下载副本
           </button>
-          <button type="button" className="app-button" disabled={blocked || run.results.size + run.facts.size === 0}
+          <button type="button" className="app-button" disabled={blocked || run.results.size + run.facts.size + run.entityFacts.size === 0}
             onClick={() => {
               files.current?.hidePopover();
               if (window.confirm('重新开局？本局结果和事实将清空，工程里的转盘和规则不变。')) startRun();
@@ -255,13 +280,27 @@ export function App() {
         </div>
       )}
       <main className="app-main" inert={library === 'open' || (writing && !editing)}>
-        {!editing && <div className="app-stage" key={projectRevision}>
-          {wheel && preview ? <Stage key={wheel.id} wheel={wheel} preview={preview} audience={audience}
-            onBusyChange={setBusy} onExitAudience={exitAudience} onDraw={() => {
-              const next = resolveWheel(project, wheel, run, preview, Math.random());
-              setRun(next.run);
-              return next.item;
-            }} /> : (
+        {view === 'flows' && <FlowEditor project={project} run={run} onEdit={editFlows}
+          selection={flowId} onSelect={setFlowId} targetId={targetId} onTarget={setTargetId}
+          onBack={() => setView('stage')} onStart={(id, target) => {
+            setEntry(startFlow(project, id, target));
+            setView('stage');
+          }} />}
+        {onStage && <div className="app-stage" key={projectRevision}>
+          {entry ? <FlowHost project={project} start={entry} run={run} audience={audience} busy={busy}
+            onResolve={setRun} onBusyChange={setBusy} onExitAudience={exitAudience} onExit={() => setEntry(undefined)} />
+          : wheel && preview ? <>
+            {!audience && wheelNeedsTarget(project, wheel) && <div className="flow-host-bar" inert={busy}>
+              {project.entities?.length ? <TargetSelect project={project} targetId={targetId} onTarget={setTargetId} /> :
+                <button type="button" className="app-button" onClick={() => setView('flows')}>前往流程创建对象</button>}
+            </div>}
+            <Stage key={JSON.stringify([wheel.id, targetId])} wheel={wheel} preview={preview} audience={audience}
+              onBusyChange={setBusy} onExitAudience={exitAudience} onDraw={() => {
+                const next = resolveWheel(project, wheel, run, preview, Math.random(), targetId);
+                setRun(next.run);
+                return next.item;
+              }} />
+          </> : (
             <section className="app-empty" aria-labelledby="empty-title">
               <h1 id="empty-title">还没有转盘</h1>
               <p>新建一个转盘，添加选项后就能开始。</p>
@@ -272,11 +311,10 @@ export function App() {
         {editing && (
           <Editor key={`${projectRevision}:${wheel.id}`} wheel={wheel} number={wheelNumber(wheel, index)} weightInputs={weightInputs}
             invalid={invalid} onEdit={editWheel} onWeightChange={setWeight} status={error ? '' : fileMessage}
-            project={project} run={run} onRulesChange={(rules, facts) => {
-              update({ version: 2, wheels: project.wheels, rules, facts });
-              if (facts.length < (project.facts?.length ?? 0)) {
-                setRun({ ...run, facts: new Set(facts.filter((fact) => run.facts.has(fact.id)).map((fact) => fact.id)) });
-              }
+            project={project} run={run} targetId={targetId} onTarget={setTargetId} onRulesChange={(rules, facts) => {
+              const next = changeRules(project, run, rules, facts);
+              update(next.project);
+              setRun(next.run);
             }} onRemove={removeItem} onDiscardInvalid={discardInvalid} onBack={() => select(wheel.id, 'stage')} />
         )}
       </main>

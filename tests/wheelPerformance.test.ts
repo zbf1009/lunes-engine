@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, expect, it, vi } from 'vitest';
-import { createRun, previewWheel, resolveWheel, type Project } from '../src/core/index';
+import nightShift from '../examples/night-shift.json';
+import {
+  createRun, drawFlowStep, parseProject, previewWheel, resolveWheel, startFlow, type FlowCursor, type Project,
+} from '../src/core/index';
 import {
   layoutWheel, sectorAtPointer, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame, type WheelSpin,
 } from '../src/app/wheelPerformance';
@@ -73,6 +76,35 @@ describe('盘面几何', () => {
 });
 
 describe('转盘演出', () => {
+  it('夜班在停盘和正常演出下都按无界面判定揭晓，子流程领到的工具不串给调用者', () => {
+    const project = parseProject(nightShift);
+    let run = createRun();
+    for (const [entry, expected] of [
+      ['choose', ['flag']], ['night', ['mist', 'lamp', 'wave']],
+    ] as const) {
+      let cursor: FlowCursor | null = startFlow(project, entry, 'lan');
+      for (const id of expected) {
+        const step: FlowCursor = cursor!;
+        const wheel = project.wheels.find(wheel => wheel.id === step.wheelId)!;
+        const preview = previewWheel(project, wheel, run, step.targetId);
+        const direct = drawFlowStep(project, step, run, preview, 0.75);
+        const spin = startWheelSpin(layoutWheel(wheel.items, preview), 0, 0, () => {
+          const result = drawFlowStep(project, step, run, preview, 0.75);
+          run = result.run;
+          cursor = result.next;
+          return result.item;
+        }, false, 0.25)!;
+        expect(direct.item.id).toBe(id);
+        expect(run).toEqual(direct.run);
+        const settled = { phase: 'settled', result: { item: { id } } };
+        expect(wheelFrame(spin, 5000)).toMatchObject(settled);
+        expect(wheelFrame(stopWheelSpin(spin, 300), 5000)).toMatchObject(settled);
+      }
+      expect(cursor).toBeNull();
+    }
+    expect(run.entityFacts).toEqual(new Map([['lan', new Set(['hasFlag'])], ['man', new Set(['hasLamp'])]]));
+  });
+
   it('资格变化不改写已起转的盘面，下一抽才排除命中项，全部排除时不再判定', () => {
     const wheel = { id: 'w', title: '回声', items: [items[1], items[0], items[5]] };
     const project: Project = {

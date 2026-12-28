@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { Pause, Play, RotateCcw, Square } from 'lucide-react';
+import { ArrowRight, Pause, Play, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Wheel, WheelItem, WheelPreview } from '../core/index';
 import { StageCandidates, StageDetails } from './StageDetails';
@@ -20,6 +20,7 @@ type StageProps = {
   wheel: Wheel;
   preview: WheelPreview;
   onDraw: () => WheelItem;
+  afterDraw?: { label: string; action: () => void };
   audience: boolean;
   onBusyChange: (busy: boolean) => void;
   onExitAudience: () => void;
@@ -36,7 +37,7 @@ function label(sector: WheelSector, { mode, size }: WheelLabels) {
   ))}</text>;
 }
 
-export function Stage({ wheel, preview, onDraw, audience, onBusyChange, onExitAudience }: StageProps) {
+export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChange, onExitAudience }: StageProps) {
   const [spin, setSpin] = useState<WheelSpin | null>(null);
   const currentSpin = useRef<WheelSpin | null>(null);
   const face = useRef<SVGSVGElement>(null);
@@ -51,7 +52,7 @@ export function Stage({ wheel, preview, onDraw, audience, onBusyChange, onExitAu
   // 起转时已结算。停稳后盘面仍保留本次快照，主持说明和下一抽才使用新资格。
   const active = spin && (spin.status !== 'settled' || spin.plan.layout.items === wheel.items) ? spin : null;
   const busy = active !== null && active.status !== 'settled';
-  const playingLayout = busy ? active.plan.layout : null;
+  const playingLayout = active && (busy || afterDraw) ? active.plan.layout : null;
   const layout = useMemo(() => playingLayout ?? layoutWheel(wheel.items, preview), [playingLayout, wheel.items, preview]);
   const shownLayout = active?.plan.layout ?? layout;
   const sectors = shownLayout.sectors;
@@ -131,12 +132,13 @@ export function Stage({ wheel, preview, onDraw, audience, onBusyChange, onExitAu
       updateSpin(toggleWheelPause(previous, now));
       return;
     }
+    if (afterDraw) return afterDraw.action();
     if (!canSpin) return;
     const rotation = previous?.plan.layout.items === layout.items ? previous.rotation : restingRotation;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const next = startWheelSpin(layout, rotation, now, onDraw, reduce, Math.random());
     if (next) updateSpin(next);
-  }, [canSpin, layout, onDraw, restingRotation, updateSpin]);
+  }, [afterDraw, canSpin, layout, onDraw, restingRotation, updateSpin]);
 
   const stop = () => {
     const previous = currentSpin.current;
@@ -210,9 +212,9 @@ export function Stage({ wheel, preview, onDraw, audience, onBusyChange, onExitAu
   const lastFrame = active?.status === 'settled' ? wheelFrame(active, 0) : null;
   const result = lastFrame?.phase === 'settled' ? lastFrame.result : null;
   const action = stopping ? '减速中' : active?.status === 'running' ? '暂停' :
-    active?.status === 'paused' ? '继续' : !result ? '旋转' : canSpin ? '再转一次' :
+    active?.status === 'paused' ? '继续' : !result ? '旋转' : afterDraw ? afterDraw.label : canSpin ? '再转一次' :
       layout.unavailable === 'zero' ? '下次权重全零' : layout.unavailable === 'invalid' ? '下次权重无效' : '下次无候选';
-  const ActionIcon = stopping ? Square : active?.status === 'running' ? Pause : result ? RotateCcw : Play;
+  const ActionIcon = stopping ? Square : active?.status === 'running' ? Pause : result ? (afterDraw ? ArrowRight : RotateCcw) : Play;
   const wheelName = wheel.title.trim() ? wheel.title : '未命名转盘';
   const sceneClass = `stage__scene${legend ? ' stage__scene--legend' : ''}${focused ? ' stage__scene--focused' : ''}`;
   const interactive = audience && canSpin && !stopping;
@@ -221,7 +223,7 @@ export function Stage({ wheel, preview, onDraw, audience, onBusyChange, onExitAu
     <section className={audience ? 'stage stage--audience' : 'stage'} aria-label="转盘舞台">
       <header className="stage__heading">
         <h1>{wheelName}</h1>
-        {!audience && layout.items.length > 0 && <StageDetails layout={layout} probabilities next={!!result} />}
+        {!audience && layout.items.length > 0 && <StageDetails layout={layout} probabilities next={!!result && !afterDraw} />}
       </header>
       <div className={sceneClass}>
         <div className="stage__wheel">

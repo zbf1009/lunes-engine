@@ -50,6 +50,16 @@ it('旧工程加入规则后，重开同一份恢复稿保留事实与选项引�
   expect(projectDrafts(() => tab.storage).read(key)).toStrictEqual(next);
 });
 
+it('先编排后补盘：跨页找回未指定转盘的步骤和对象，不擅自绑定到同名盘', () => {
+  const { storage } = tabStorage();
+  const draft: Project = {
+    version: 3, wheels: [], rules: [], facts: [], entities: [{ id: 'a', name: '值夜人' }],
+    flows: [{ id: 'night', name: '夜班', steps: [{ id: 'todo', kind: 'wheel', wheelId: '' }] }],
+  };
+  const key = projectDrafts(() => storage).write(undefined, '夜班', draft);
+  expect(projectDrafts(() => storage).read(key)).toStrictEqual(draft);
+});
+
 it('暂存失败保留上一份可恢复内容，打开新工程不会替换旧稿', () => {
   const tab = tabStorage();
   const drafts = projectDrafts(() => tab.storage);

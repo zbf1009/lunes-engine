@@ -56,6 +56,15 @@ describe('工程文件', () => {
   it.each<Project>([
     project,
     {
+      version: 3, wheels: project.wheels, facts: [{ id: 'docked', name: '已靠岸', scope: 'target' }],
+      rules: [{ id: 'arrive', kind: 'set', itemId: '归航', factId: 'docked', value: true }],
+      entities: [{ id: 'a', name: '小澄' }],
+      flows: [
+        { id: 'shift', name: '夜班', steps: [{ id: 'first', kind: 'call', flowId: 'return', targetId: 'a' }] },
+        { id: 'return', name: '返航', steps: [{ id: 'last', kind: 'wheel', wheelId: '海岸' }] },
+      ],
+    },
+    {
       version: 2, wheels: project.wheels, facts: [{ id: 'docked', name: '已靠岸' }],
       rules: [
         { id: 'arrive', kind: 'set', itemId: '归航', factId: 'docked', value: true },

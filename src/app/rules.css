@@ -31,6 +31,12 @@
 .rules-facts summary { padding-block: 14px; cursor: pointer; font-weight: 600; }
 .rules-facts .rules-line { margin-top: 8px; }
 .rules-name { flex: 2; min-width: 0; }
+.rules-fact-row > select { width: auto; max-width: 100%; font-family: inherit; }
+.rules-fields label > span { display: block; margin-top: 12px; }
+@media (max-width: 620px) {
+  .rules-fact-row { flex-wrap: wrap; }
+  .rules-fact-row .rules-name { flex: 1 0 100%; }
+}
 @media (max-width: 500px) {
   .rules-panel, .rules-exclusion { grid-column: 1 / -1; }
   .rules-form .rules-line { flex-wrap: wrap; justify-content: flex-end; }

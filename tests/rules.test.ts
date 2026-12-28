@@ -63,7 +63,7 @@ describe('自由主持中的资格与结算', () => {
     expect(again.excluded.get('horn')).toMatch(/海况.*未抽中.*起雾/);
     expect(clear.results).toEqual(new Map([['sea', 'clear'], ['tools', 'lamp'], ['drinks', 'tea']]));
     expect(clear.facts).toEqual(lamp.run.facts);
-    expect(fog).toEqual({ results: new Map([['sea', 'mist']]), facts: new Set() });
+    expect(fog).toEqual({ results: new Map([['sea', 'mist']]), facts: new Set(), entityFacts: new Map() });
     expect(start).toEqual(createRun());
     expect(project).toStrictEqual(original);
   });
@@ -154,6 +154,7 @@ describe('规则工程解析', () => {
   const [result, , set, , fact] = project.rules;
   it.each([
     { version: 1 }, { version: 3 }, { facts: undefined }, { rules: {} }, { run: {} },
+    { entities: [] }, { flows: [] }, { facts: [{ id: 'x', name: '旗', scope: 'target' }], rules: [] },
     { facts: [project.facts[0], project.facts[0]] }, { facts: [{ id: ' ', name: '旗' }], rules: [] },
     { facts: [{ id: 'x', name: 1 }], rules: [] }, { facts: [{ id: 'x', name: '旗', value: true }], rules: [] },
     { rules: [result, result] }, { rules: [{ ...fact, id: '' }] }, { rules: [{ ...result, kind: 'unknown' }] },
