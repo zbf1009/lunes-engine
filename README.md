@@ -4,7 +4,7 @@
 
 轮司是一款以转盘为核心的剧情创作引擎。作者可以从几行选项开始主持，逐步加入条件、人物成长和跨轮后果。引擎负责判定、记录与演出，故事由作者来讲。
 
-当前是 **P1 单盘主持原型**。从舞台直接试转，进入编辑页填写标题与选项。权重留空按 1 处理，填 0 表示不参与随机抽取。盘库支持切盘、搜索和复制。暂不包含章节编排、人物成长、可续玩存档与视频导出。
+当前是 **P2 · 规则与流程**的跨盘联动原型。从舞台直接试转，进入编辑页填写标题与选项。权重留空按 1 处理，填 0 表示不参与随机抽取。盘库支持切盘、搜索和复制。不使用规则时，无须先建角色或流程。暂不包含章节编排、人物成长、可续玩存档与视频导出。
 
 [查看原型路线图](https://github.com/zbf1009/lunes-engine/issues/1) · [按里程碑查看进度](https://github.com/zbf1009/lunes-engine/milestones)
 
@@ -18,6 +18,14 @@ npm run dev
 ```
 
 `npm run check` 运行类型检查、导入边界检查、行为测试和静态构建。`npm run build` 生成部署在根路径的 `dist/`，`npm run build:subpath` 生成部署在 `/lunes-engine/` 的 `dist-lunes-engine/`。请使用本机开发服务器或静态 HTTPS 站点，不要直接双击 HTML。
+
+## 让上一盘影响下一盘
+
+在「编辑」中展开某个选项的「规则」。例如在工具盘的望远镜上选「当结果是…时排除」，指向海况盘的起雾。按本局这个盘最近一次有效结果判断；还没转过海况时，命中才排除的选项保留，要求命中才参与的选项不参与。切去别的盘不会忘记海况。
+
+要表示持有物，可以在信号旗选项上设置抽中后让「持有信号旗」成立，再让另一个盘的挥旗选项要求这条事实成立。后来抽到别的工具不会自动丢掉信号旗。多项参与条件需同时满足。用「预览」临时替换前提不会改变本局，舞台的概率说明可以查看排除原因。
+
+工程保存规则和事实名，不保存本局结果。首次添加规则或事实后工程使用新版格式，仍能读取旧版工程。打开工程、恢复工程副本或在更多操作中「重新开局」会清空本局结果和事实，不删除规则。复制转盘只复制盘本身，不复制作品规则。
 
 ## 主持与作品文件
 
@@ -41,6 +49,7 @@ node scripts/check-pwh.mjs ../library.pwh --compare ../project.json
 - [领域术语](GLOSSARY.md)
 - [本地优先的 PWA](docs/adr/0001-local-first-pwa.md)与[用户持有的工程文件](docs/adr/0004-user-owned-files.md)
 - [创作能力分层](docs/adr/0002-authoring-scope.md)与[本体的功能边界](docs/adr/0003-core-scope.md)
+- [定义、使用与本局事实的归属](docs/adr/0006-ownership-and-reuse.md)与[判定、演出和结算时机](docs/adr/0007-resolution-and-timing.md)
 - [工程助手配置](AGENTS.md)
 
 需求与问题使用 GitHub Issues 跟踪。应用具备可验证的静态构建产物后，计划通过 [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/) 连接 GitHub，将 `main` 分支的成功构建部署为静态资源。核心功能不依赖此托管平台。

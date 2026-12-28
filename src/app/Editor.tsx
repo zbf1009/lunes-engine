@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { analyze } from '../core';
-import type { Wheel } from '../core';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { analyze, previewWheel, type Project, type RunState, type Wheel, type WheelItem } from '../core';
+import { FactList, ItemRules, PreviewInputs, type ChangeRules } from './RuleEditor';
+import { rulesForWheel } from './ruleEditing';
 import { formatProbability } from './formatProbability';
 import { newId } from './wheelEditing';
 import type { WeightInput } from './wheelEditing';
@@ -21,19 +22,29 @@ interface EditorProps {
   invalid: boolean;
   onEdit: (wheel: Wheel) => void;
   onWeightChange: (id: string, text: string) => void;
-  onRemove: (id: string) => void;
+  project: Project;
+  run: RunState;
+  onRulesChange: ChangeRules;
+  onRemove: (item: WheelItem) => void;
   onDiscardInvalid: () => void;
   onBack: () => void;
   status: string;
 }
 
 export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightChange, onRemove,
-  onDiscardInvalid, onBack, status }: EditorProps) {
+  project, run, onRulesChange, onDiscardInvalid, onBack, status }: EditorProps) {
   const [addedId, setAddedId] = useState<string>();
+  const [expanded, setExpanded] = useState<string>();
+  const [assumption, setAssumption] = useState<RunState>();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   const { items } = wheel;
-  const analysis = invalid ? { ok: false, reason: 'invalid' } as const : analyze(items);
+  const groups = useMemo(() => rulesForWheel(project, wheel), [project, wheel]);
+  const hasConditions = [...groups.values()].some((rules) => rules.some((rule) => rule.kind !== 'set'));
+  const simulation = hasConditions ? assumption : undefined;
+  const preview = previewWheel(project, wheel, simulation ?? run);
+  const analysis = invalid ? { ok: false, reason: 'invalid' } as const : analyze(preview.items);
+  let candidateIndex = 0;
 
   function addItem() {
     const id = newId();
@@ -66,17 +77,24 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
       </label>
 
       <div className="app-editor-options">
-        <h2>转盘选项 <span>{items.length}</span></h2>
+        <div className="app-editor-tools">
+          <h2>转盘选项 <span>{items.length}</span></h2>
+          {hasConditions && <button type="button" className="app-button app-button-outline" aria-pressed={!!simulation}
+            onClick={() => setAssumption(simulation ? undefined : run)}>{simulation ? '结束预览' : '预览条件'}</button>}
+        </div>
         <p id="weight-guide">权重留空按 1 计算，填 0 则不参与抽取。选项文字可以手动换行。</p>
+        {simulation && <PreviewInputs project={project} groups={groups} run={simulation} onChange={setAssumption} />}
         {items.length > 0 && <div className="app-editor-cols app-editor-labels" aria-hidden="true">
-          <span /> <span>选项文字</span> <span>权重</span> <span>实际概率</span> <span>操作</span>
+          <span /> <span>选项文字</span> <span>权重</span> <span>{simulation ? '预览概率' : '实际概率'}</span> <span>操作</span>
         </div>}
         <ol className="app-editor-list">
           {items.map((item, index) => {
             const input = weightInputs.get(item.id);
             const inputInvalid = input?.valid === false;
             const row = index + 1;
-            const probability = analysis.ok ? analysis.probabilities[index] : undefined;
+            const rules = groups.get(item.id);
+            const reason = preview.excluded.get(item.id);
+            const probability = analysis.ok && !reason ? analysis.probabilities[candidateIndex++] : undefined;
             return (
               <li className="app-editor-cols app-editor-row" key={item.id}>
                 <span className="app-editor-index" aria-hidden="true">{row}</span>
@@ -100,26 +118,32 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
                   {inputInvalid && <span className="app-error" id={`weight-error-${row}`}>请填非负数或留空</span>}
                 </label>
                 <span className="app-editor-probability">
-                  <span className="app-visually-hidden">第 {row} 项实际概率：</span>
-                  {probability !== undefined ? formatProbability(probability) : '—'}
+                  <span className="app-visually-hidden">第 {row} 项{simulation ? '预览' : '实际'}概率：</span>
+                  {reason ? '不参与' : probability !== undefined ? formatProbability(probability) : '—'}
                   {probability !== undefined && <span className="app-editor-track" aria-hidden="true">
                     <span style={{ transform: `scaleX(${probability})` }} />
                   </span>}
                 </span>
                 <div className="app-editor-row-actions">
+                  <button type="button" className="app-button rules-toggle" aria-expanded={expanded === item.id}
+                    data-active={rules ? '' : undefined} aria-label={`第 ${row} 项规则${rules ? `，${rules.length} 条` : ''}`}
+                    onClick={() => setExpanded(expanded === item.id ? undefined : item.id)}>规则{rules && ` ${rules.length}`}</button>
                   <button type="button" className="app-button app-icon" title="上移" aria-label={`上移第 ${row} 项`}
                     disabled={index === 0} onClick={() => moveItem(index, index - 1)}><ArrowUp aria-hidden="true" /></button>
                   <button type="button" className="app-button app-icon" title="下移" aria-label={`下移第 ${row} 项`}
                     disabled={index === items.length - 1} onClick={() => moveItem(index, index + 1)}><ArrowDown aria-hidden="true" /></button>
                   <button type="button" className="app-button app-icon app-danger" title="删除" aria-label={`删除第 ${row} 项`}
-                    onClick={() => onRemove(item.id)}><Trash2 aria-hidden="true" /></button>
+                    onClick={() => { setAssumption(undefined); onRemove(item); }}><Trash2 aria-hidden="true" /></button>
                 </div>
+                {reason && <p className="rules-exclusion">{reason}</p>}
+                {expanded === item.id && <ItemRules project={project} itemId={item.id} rules={rules ?? []}
+                  onChange={onRulesChange} />}
               </li>
             );
           })}
         </ol>
         {!analysis.ok && <div className={invalid ? 'app-editor-note app-error' : 'app-editor-note'} role="status">
-          {!invalid && <p>{unavailable[analysis.reason]}</p>}
+          {!invalid && <p>{analysis.reason === 'empty' && items.length > 0 ? '当前条件下没有可参与的选项。' : unavailable[analysis.reason]}</p>}
           {invalid && <>
             <p>请修正标出的权重，例如 0、1.5 或 2e3。无效输入仅保留在当前编辑页。</p>
             <button type="button" className="app-button app-button-outline" onClick={onDiscardInvalid}>放弃无效修改</button>
@@ -129,6 +153,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
           <Plus aria-hidden="true" /> 添加选项
         </button>
       </div>
+      <FactList project={project} run={run} onChange={onRulesChange} />
       {status && <p className="app-editor-status" role="status">{status}</p>}
     </section>
   );

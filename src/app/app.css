@@ -229,7 +229,7 @@ button > svg { flex: none; }
 .app-editor-cols {
   display: grid;
   align-items: center;
-  grid-template-columns: 3ch minmax(0, 1fr) minmax(82px, .23fr) 6.5rem 120px;
+  grid-template-columns: 3ch minmax(0, 1fr) minmax(82px, .23fr) 6.5rem 190px;
   column-gap: 16px;
 }
 .app-editor-labels {
@@ -250,7 +250,7 @@ button > svg { flex: none; }
 .app-editor-track, .app-editor-track > span { display: block; height: 3px; border-radius: 2px; }
 .app-editor-track { margin-top: 6px; background: var(--app-rule); }
 .app-editor-track > span { transform-origin: left; background: var(--app-accent); }
-.app-editor-row-actions { display: flex; color: var(--app-muted); }
+.app-editor-row-actions { display: flex; align-items: center; justify-content: flex-end; color: var(--app-muted); }
 .app-editor-row-actions .app-icon:not(.app-danger) { color: inherit; }
 .app-editor-note { color: var(--app-muted); font-size: .875rem; margin-top: 12px; }
 .app-editor-note.app-error { color: var(--app-error); }
@@ -284,7 +284,7 @@ button > svg { flex: none; }
   .app-header-actions > .app-button { width: 42px; }
   .app-button.app-audience { margin-left: 0; }
   .app-file-options > .app-compact-file { display: flex; }
-  .app-editor-cols { grid-template-columns: minmax(70px, 1fr) minmax(80px, 1fr) 120px; }
+  .app-editor-cols { grid-template-columns: minmax(70px, 1fr) minmax(80px, 1fr) 1fr; }
   .app-editor-labels { display: none; }
   .app-editor-options > p { margin-bottom: 4px; }
   .app-editor-index, .app-editor-text { grid-row: 1; }
@@ -293,8 +293,9 @@ button > svg { flex: none; }
   .app-editor-weight { grid-column: 1; }
   .app-editor-weight input { text-align: left; }
   .app-weight-label { position: static; clip-path: none; margin: 0; color: var(--app-muted); font-size: .8125rem; }
-  .app-editor-row-actions { grid-column: 3; align-self: start; margin-top: 22px; }
-  .app-editor-probability { align-self: start; margin-top: 27px; }
+  .app-editor-row-actions { grid-column: 1 / -1; width: 100%; }
+  .app-editor-row-actions .rules-toggle { margin-right: auto; }
+  .app-editor-probability { grid-column: 2 / -1; align-self: start; margin-top: 27px; }
 }
 @media (max-width: 350px) {
   .app-header-actions > .app-button { width: 38px; }

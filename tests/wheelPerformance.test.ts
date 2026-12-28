@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, expect, it, vi } from 'vitest';
+import { createRun, previewWheel, resolveWheel, type Project } from '../src/core/index';
 import {
   layoutWheel, sectorAtPointer, startWheelSpin, stopWheelSpin, toggleWheelPause, wheelFrame, type WheelSpin,
 } from '../src/app/wheelPerformance';
@@ -52,7 +53,7 @@ describe('盘面几何', () => {
     expect(first).toMatchObject({ item: { id: 'second-echo' }, ordinal: 2 });
     expect(second).toMatchObject({ item: { id: 'third' }, ordinal: 3 });
 
-    const spin = startWheelSpin(duplicates, 0, 0, () => 0.5, false, 0.25)!;
+    const spin = startWheelSpin(duplicates, 0, 0, () => duplicates.items[2], false, 0.25)!;
     expect(wheelFrame(spin, 5000)).toMatchObject({ phase: 'settled', result: second });
   });
 
@@ -72,8 +73,45 @@ describe('盘面几何', () => {
 });
 
 describe('转盘演出', () => {
-  it('空盘、全零和核心不支持的权重比例均没有落点，也不消耗抽样', () => {
-    const sample = vi.fn(() => 0);
+  it('资格变化不改写已起转的盘面，下一抽才排除命中项，全部排除时不再判定', () => {
+    const wheel = { id: 'w', title: '回声', items: [items[1], items[0], items[5]] };
+    const project: Project = {
+      version: 2, wheels: [wheel], facts: [{ id: 'done', name: '已回应' }],
+      rules: [
+        { id: 'first', itemId: items[1].id, kind: 'fact', factId: 'done', mode: 'require' },
+        { id: 'second', itemId: items[5].id, kind: 'fact', factId: 'done', mode: 'exclude' },
+        { id: 'set', itemId: items[5].id, kind: 'set', factId: 'done', value: true },
+      ],
+    };
+    let run = createRun();
+    let preview = previewWheel(project, wheel, run);
+    const draw = vi.fn(() => {
+      const result = resolveWheel(project, wheel, run, preview, 0);
+      run = result.run;
+      return result.item;
+    });
+    const before = layoutWheel(wheel.items, preview);
+    const spin = startWheelSpin(before, 0, 0, draw, false, .35)!;
+    expect(before.probabilities).toEqual([0, 1]);
+    preview = previewWheel(project, wheel, run);
+    const after = layoutWheel(wheel.items, preview);
+    expect(after.sectors.map(sector => sector.ordinal)).toEqual([1]);
+    const stopped = wheelFrame(stopWheelSpin(toggleWheelPause(spin, 200), 800), 5000);
+    expect(stopped).toMatchObject({ phase: 'settled', result: { ordinal: 3, item: { id: items[5].id } } });
+    expect(sectorAtPointer(before.sectors, stopped.rotation)).toBe(stopped.current);
+    expect(draw).toHaveBeenCalledTimes(1);
+    const next = startWheelSpin(after, stopped.rotation, 6000, draw, true, .7)!;
+    expect(wheelFrame(next, 8000)).toMatchObject({ phase: 'settled', result: { ordinal: 1, item: { id: items[1].id } } });
+    expect(draw).toHaveBeenCalledTimes(2);
+
+    const blocked = layoutWheel(wheel.items, { items: [], excluded: new Map(wheel.items.map(item => [item.id, '条件不满足'])) });
+    expect(blocked.unavailable).toBe('excluded');
+    expect(startWheelSpin(blocked, 0, 9000, draw, true, .5)).toBeNull();
+    expect(draw).toHaveBeenCalledTimes(2);
+  });
+
+  it('空盘、全零和核心不支持的权重比例均没有落点，也不发起判定', () => {
+    const sample = vi.fn(() => items[1]);
     const cases = [
       { items: [], reason: 'empty' },
       { items: [items[0]], reason: 'zero' },
@@ -89,7 +127,7 @@ describe('转盘演出', () => {
   });
 
   it('一轮只抽一次，暂停、跳帧、继续与制动保留同名选项的原始身份', () => {
-    const sample = vi.fn(() => 0.995);
+    const sample = vi.fn(() => items[5]);
     const start = 200;
     const spin = startWheelSpin(layout, -36, start, sample, false, 0.23)!;
     const pauseAt = 1800;
@@ -118,7 +156,7 @@ describe('转盘演出', () => {
     expect(stopped.rotation - beforePause.rotation).toBeLessThan(360);
     expect(sample).toHaveBeenCalledTimes(1);
 
-    sample.mockReturnValue(0);
+    sample.mockReturnValue(items[1]);
     const next = startWheelSpin(layout, stopped.rotation, 15000, sample, false, 0.7)!;
     expect(wheelFrame(next, 15000).rotation).toBe(stopped.rotation);
     expect(wheelFrame(next, 20000).current.item.id).toBe('first-echo');
@@ -127,7 +165,7 @@ describe('转盘演出', () => {
 
   it('固定判定时视觉样本可落在密集盘命中扇区的不同安全位置', () => {
     const dense = layoutWheel(Array.from({ length: 127 }, (_, i) => ({ id: String(i), text: '回声' })));
-    const sample = vi.fn(() => 0.995);
+    const sample = vi.fn(() => dense.items[126]);
     const fractions = [0, 0.5, 1 - Number.EPSILON].map((landingFraction) => {
       const spin = startWheelSpin(dense, 719.99, 0, sample, false, landingFraction)!;
       const frame = wheelFrame(spin, 5000);
@@ -146,8 +184,8 @@ describe('转盘演出', () => {
   });
 
   it('短促起速后自然慢出，高速不分叉，减速末段才有可辨候选', () => {
-    const first = startWheelSpin(layout, 35, 100, () => 0.4, false, 0.02)!;
-    const second = startWheelSpin(layout, 35, 100, () => 0.99, false, 0.93)!;
+    const first = startWheelSpin(layout, 35, 100, () => items[1], false, 0.02)!;
+    const second = startWheelSpin(layout, 35, 100, () => items[5], false, 0.93)!;
     for (const time of [100, 200, 280, 350]) {
       expect(wheelFrame(first, time)).toEqual(wheelFrame(second, time));
       expect(wheelFrame(first, time)).toMatchObject({ phase: 'fast' });
@@ -189,7 +227,7 @@ describe('转盘演出', () => {
   it.each([45, 240, 900, 2300, 3550])('第 %i 毫秒主动制动时从当刻角度与速度继续向前', (stopAt) => {
     const start = 321;
     const now = start + stopAt;
-    const sample = vi.fn(() => 0);
+    const sample = vi.fn(() => items[1]);
     const spin = startWheelSpin(layout, 999, start, sample, false, 0.91)!;
     const beforeStop = wheelFrame(spin, now);
     const stopping = stopWheelSpin(spin, now);
@@ -215,7 +253,7 @@ describe('转盘演出', () => {
 
   it('单项只抽一次，减少动态时静止等揭晓且主动停盘无需制动帧', () => {
     const lone = layoutWheel([items[0], { id: 'only', text: '唯一可抽' }]);
-    const sample = vi.fn(() => 0.999999);
+    const sample = vi.fn(() => lone.items[1]);
     const spin = startWheelSpin(lone, 50, 0, sample, true, 0.37)!;
     expect(wheelFrame(spin, 250)).toMatchObject({ rotation: 50, phase: 'fast' });
     expect(wheelFrame(spin, 250)).not.toHaveProperty('result');

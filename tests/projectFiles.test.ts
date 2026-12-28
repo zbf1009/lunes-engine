@@ -53,12 +53,21 @@ describe('工程文件', () => {
     expect(append).toHaveBeenCalledWith(expect.objectContaining({ type: 'file' }));
   });
 
-  it('经实际写回和打开保留中文、顺序、标识和缺省权重', async () => {
+  it.each<Project>([
+    project,
+    {
+      version: 2, wheels: project.wheels, facts: [{ id: 'docked', name: '已靠岸' }],
+      rules: [
+        { id: 'arrive', kind: 'set', itemId: '归航', factId: 'docked', value: true },
+        { id: 'once', kind: 'fact', itemId: '归航', factId: 'docked', mode: 'exclude' },
+      ],
+    },
+  ])('第 $version 版工程写回再打开保留中文、顺序、标识、缺省权重与规则', async (data) => {
     locks();
     const { handle } = disk();
-    await commitProjectFile(handle, projectBlob(project), undefined, () => false);
+    await commitProjectFile(handle, projectBlob(data), undefined, () => false);
     const opened = await readProjectFile(await handle.getFile());
-    expect(opened.project).toStrictEqual(project);
+    expect(opened.project).toStrictEqual(data);
   });
 
   it('拒绝改名后的 pwh，不凭扩展名允许覆盖', async () => {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { analyze, pick, type WheelItem } from '../core/index';
+import { analyze, type WheelItem, type WheelPreview } from '../core/index';
 
 export type WheelSector = {
   item: WheelItem;
@@ -14,20 +14,29 @@ export type WheelSector = {
 
 export type WheelLayout = {
   items: readonly WheelItem[];
+  excluded: ReadonlyMap<string, string>;
+  probabilities?: readonly number[];
   sectors: readonly WheelSector[];
   nonProportional: boolean;
-  unavailable?: 'empty' | 'invalid' | 'zero';
+  unavailable?: 'empty' | 'excluded' | 'invalid' | 'zero';
 };
 
-export function layoutWheel(items: readonly WheelItem[]): WheelLayout {
-  const availability = analyze(items);
-  if (!availability.ok) return { items, sectors: [], nonProportional: false, unavailable: availability.reason };
+const noExclusions: ReadonlyMap<string, string> = new Map();
+
+export function layoutWheel(items: readonly WheelItem[], preview?: WheelPreview): WheelLayout {
+  const eligible = preview?.items ?? items;
+  const excluded = preview?.excluded ?? noExclusions;
+  const availability = analyze(eligible);
+  if (!availability.ok) {
+    const unavailable = availability.reason === 'empty' && excluded.size ? 'excluded' : availability.reason;
+    return { items, excluded, sectors: [], nonProportional: false, unavailable };
+  }
 
   const names = new Map<string, number>();
   let firstWeight: number | undefined;
   let count = 0;
   let nonProportional = false;
-  for (const item of items) {
+  for (const item of eligible) {
     names.set(item.text, (names.get(item.text) ?? 0) + 1);
     const weight = item.weight ?? 1;
     if (weight <= 0) continue;
@@ -39,13 +48,13 @@ export function layoutWheel(items: readonly WheelItem[]): WheelLayout {
   const sectors: WheelSector[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if ((item.weight ?? 1) <= 0) continue;
+    if (excluded.has(item.id) || (item.weight ?? 1) <= 0) continue;
     const index = sectors.length;
     const start = index * 360 / count;
     const end = (index + 1) * 360 / count;
     sectors.push({ item, index, ordinal: i + 1, start, end, center: (start + end) / 2, sameName: names.get(item.text)! > 1 });
   }
-  return { items, sectors, nonProportional };
+  return { items, excluded, probabilities: availability.probabilities, sectors, nonProportional };
 }
 
 function wrap(degrees: number): number {
@@ -122,12 +131,12 @@ export function startWheelSpin(
   layout: WheelLayout,
   rotation: number,
   now: number,
-  sample: () => number,
+  onDraw: () => WheelItem,
   reducedMotion: boolean,
   landingFraction: number,
 ): WheelSpin | null {
   if (!layout.sectors.length) return null;
-  const picked = pick(layout.items, sample());
+  const picked = onDraw();
   const target = layout.sectors.find((sector) => sector.item.id === picked.id)!;
   const interior = landingMargin + landingFraction * (1 - 2 * landingMargin);
   const sectorAngle = target.start + (target.end - target.start) * interior;

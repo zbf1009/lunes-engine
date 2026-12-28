@@ -22,7 +22,7 @@ interface WheelLibraryProps {
   onCreate: () => void;
   onCopy: (wheel: Wheel) => void;
   onRename: (wheel: Wheel, title: string) => void;
-  onDelete: (wheel: Wheel) => void;
+  onDelete: (wheel: Wheel) => boolean;
 }
 
 // 菜单挂载的首帧就接管键盘，避免快速按 Enter 激活下方的转盘行。
@@ -84,11 +84,10 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
     setRenaming(undefined);
   }
 
-  function remove(wheel: Wheel, index: number) {
-    if (!window.confirm(`删除「${wheelTitle(wheel)}」（${wheelNumber(wheel, index)}）？此操作会从当前工程移除这个转盘。`)) return;
+  function remove(wheel: Wheel) {
+    if (!onDelete(wheel)) return;
     menuFocus.current = searchInput.current;
     searchInput.current?.focus();
-    onDelete(wheel);
   }
 
   return <Dialog.Root open={open} onOpenChange={(next, details) => {
@@ -197,7 +196,7 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
                       title="改名" aria-label={`改名 ${label}（${number}）`}
                       onClick={() => beginRename(wheel)}><Pencil aria-hidden="true" /></button>
                     <button type="button" className="app-button app-icon app-danger" title="删除" aria-label={`删除 ${label}（${number}）`}
-                      onClick={() => remove(wheel, index)}><Trash2 aria-hidden="true" /></button>
+                      onClick={() => remove(wheel)}><Trash2 aria-hidden="true" /></button>
                   </div>
                 </>}
               </li>;
@@ -219,7 +218,7 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
                   beginRename(menuRow.wheel);
                 }}><Pencil aria-hidden="true" /> 改名</ContextMenu.Item>
                 <ContextMenu.Item className="app-library-menu-item app-danger"
-                  onClick={() => remove(menuRow.wheel, menuRow.index)}><Trash2 aria-hidden="true" /> 删除</ContextMenu.Item>
+                  onClick={() => remove(menuRow.wheel)}><Trash2 aria-hidden="true" /> 删除</ContextMenu.Item>
               </ContextMenu.Popup>}
             </ContextMenu.Positioner>
           </ContextMenu.Portal>

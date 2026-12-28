@@ -36,6 +36,20 @@ it('独立标签同名恢复稿互不覆盖；重开只找到本标签的稿', (
   expect(second.read(b)).toEqual(project('右稿'));
 });
 
+it('旧工程加入规则后，重开同一份恢复稿保留事实与选项引用', () => {
+  const tab = tabStorage();
+  const drafts = projectDrafts(() => tab.storage);
+  const key = drafts.write(undefined, '故事.json', project('海岸'));
+  const next: Project = {
+    version: 2,
+    wheels: [{ id: '盘', title: '海岸', items: [{ id: 'sail', text: '出航' }] }],
+    facts: [{ id: 'ready', name: '整备完毕' }],
+    rules: [{ id: 'check', kind: 'fact', itemId: 'sail', factId: 'ready', mode: 'require' }],
+  };
+  drafts.write(key, '故事.json', next);
+  expect(projectDrafts(() => tab.storage).read(key)).toStrictEqual(next);
+});
+
 it('暂存失败保留上一份可恢复内容，打开新工程不会替换旧稿', () => {
   const tab = tabStorage();
   const drafts = projectDrafts(() => tab.storage);
