@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { createRun, flowProblem, parseProject, type Project } from '../src/core';
-import { changeRules, forgetResult, readChoiceCount, removalPlan, rulesForWheel } from '../src/app/ruleEditing';
+import { changeRules, forgetResult, readChoiceCount, readEffectNumber, removalPlan, rulesForWheel, statValue } from '../src/app/ruleEditing';
 
 const sea = { id: 'sea', title: '海况', items: [{ id: 'fog', text: '雾' }, { id: 'clear', text: '晴' }] };
 const tools = { id: 'tools', title: '工具', items: [{ id: 'lens', text: '望远镜' }, { id: 'flag', text: '旗' }] };
@@ -37,6 +37,82 @@ describe('抽取与选择', () => {
     const removed = removalPlan(saved, tools, tools.items[1]);
     expect(removed.project.rules).toEqual([project.rules[0]]);
     expect(removed.project.facts).toEqual(project.facts);
+  });
+});
+
+describe('数值、追加与临时倍率', () => {
+  it('增减量可带符号，追加次数只能为正，避免小数舍入和大整数截断', () => {
+    for (const kind of ['gain', 'extra'] as const) {
+      for (const bad of ['', '0', '-0', '1.00000000000000001', '2e1', '0x10', '9007199254740992']) {
+        expect(readEffectNumber(kind, bad)).toBeUndefined();
+      }
+      expect(readEffectNumber(kind, '9007199254740991')).toBe(Number.MAX_SAFE_INTEGER);
+    }
+    expect(readEffectNumber('gain', '+5')).toBe(5);
+    expect(readEffectNumber('gain', '-9007199254740991')).toBe(Number.MIN_SAFE_INTEGER);
+    expect(readEffectNumber('gain', '-9007199254740992')).toBeUndefined();
+    expect(readEffectNumber('extra', '-1')).toBeUndefined();
+    expect(readEffectNumber('extra', '1')).toBe(1);
+  });
+
+  it('临时倍率允许降权与科学计数法，不接受无变化、无穷或下溢', () => {
+    for (const bad of ['', '0', '1', '1.0', '-0.5', '1e', 'Infinity', '1e309', '1e-400', '0x2']) {
+      expect(readEffectNumber('boost', bad)).toBeUndefined();
+    }
+    expect(readEffectNumber('boost', '.5')).toBe(0.5);
+    expect(readEffectNumber('boost', '2e1')).toBe(20);
+  });
+
+  const score = { id: 'score', name: '补给' };
+  const gain = { id: 'cost', kind: 'gain' as const, itemId: 'flag', statId: 'score', amount: -1 };
+  const extra = { id: 'again', kind: 'extra' as const, itemId: 'flag', count: 2 };
+  const boost = { id: 'up', kind: 'boost' as const, itemId: 'lens', factId: 'hasFlag', factor: 1.5 };
+
+  it('旧工程首次添加任一种效果均可保存，改其他规则时保留数值、对象与流程', () => {
+    const run = createRun();
+    const fresh = { version: 1 as const, wheels: [tools] };
+    expect(parseProject(changeRules(fresh, run, [extra], []).project)).toMatchObject({ version: 3, rules: [extra] });
+    const boosted = changeRules(project, run, [...project.rules, boost], project.facts);
+    expect(parseProject(boosted.project)).toMatchObject({ version: 3, rules: [...project.rules, boost] });
+    const gained = changeRules(fresh, run, [gain], [], [score]);
+    const saved = parseProject(gained.project);
+    expect(saved).toMatchObject({ version: 3, rules: [gain], stats: [score] });
+    const entities = [{ id: 'a', name: '甲' }];
+    const flows = [{ id: 'n', name: '夜班', steps: [{ id: 's', kind: 'wheel' as const, wheelId: 'tools', choose: 2 }] }];
+    const edited = changeRules({ ...saved, version: 3, facts: [], rules: [gain], entities, flows }, run,
+      [gain, boost, extra], project.facts);
+    expect(parseProject(edited.project)).toMatchObject({ stats: [score], entities, flows, rules: [gain, boost, extra] });
+    const removed = removalPlan(edited.project, tools, tools.items[1]);
+    expect(removed.impact).toContain('旗');
+    expect(parseProject(removed.project)).toMatchObject({ stats: [score], rules: [boost] });
+  });
+
+  it('改名保留当前值，切换归属不复活旧值；删除只影响对应数值及同时移除的事实', () => {
+    const other = { id: 'water', name: '补给', scope: 'target' as const };
+    const local = { ...score, scope: 'target' as const };
+    const original: Project = { ...project, version: 3, flows: [], stats: [score, other],
+      entities: [{ id: 'a', name: '甲' }, { id: 'b', name: '乙' }] };
+    const run = { ...createRun(), facts: new Set(['hasFlag']), stats: new Map([['score', -4]]),
+      entityStats: new Map([['a', new Map([['water', 9]])]]) };
+    const renamed = changeRules(original, run, project.rules, project.facts, [{ ...score, name: '储备' }, other]);
+    expect(statValue(score, renamed.run, 'b')).toBe(-4);
+    const moved = changeRules(renamed.project, renamed.run, project.rules, project.facts, [local, other]);
+    expect(statValue(local, moved.run)).toBeUndefined();
+    expect(statValue(local, moved.run, 'a')).toBe(0);
+    expect(statValue(other, moved.run, 'a')).toBe(9);
+    expect(statValue(other, moved.run, 'b')).toBe(0);
+    const carried = { ...moved.run, entityStats: new Map([
+      ['a', new Map([['score', 1], ['water', 9]])], ['b', new Map([['score', 2]])],
+    ]) };
+    const shared = changeRules(moved.project, carried, project.rules, project.facts, [score, other]);
+    expect(statValue(score, shared.run)).toBe(0);
+    expect(shared.run.entityStats).toEqual(run.entityStats);
+    const removed = changeRules(moved.project, carried, [], [], [other]);
+    expect(removed.run.entityStats).toEqual(run.entityStats);
+    expect(removed.run.facts.has('hasFlag')).toBe(false);
+    expect(statValue(local, carried, 'a')).toBe(1);
+    expect(statValue(local, carried, 'b')).toBe(2);
+    expect(statValue(score, run)).toBe(-4);
   });
 });
 

@@ -5,28 +5,21 @@ import { drawAside, type Draw, type Wheel } from '../core';
 import { LibraryDialog } from './LibraryDialog';
 import { Stage } from './Stage';
 import { wheelTitle } from './wheelEditing';
-
-export type AsideRecord = {
-  wheelId: string;
-  title: string;
-  itemId: string;
-  ordinal: number;
-  text: string;
-};
+import type { RunRecord } from './RunLog';
 
 interface ChoiceProps {
   draw: Draw;
   audience: boolean;
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
-  onAside: (record: AsideRecord) => void;
+  onRecord: (record: RunRecord) => void;
   onAnswer: (itemId: string) => void;
 }
 
 const noExclusions: ReadonlyMap<string, string> = new Map();
 
 // 只挂起选择面板，不重建这次请求或改动已经勾选的答案。
-export function Choice({ draw, audience, busy, onBusyChange, onAside, onAnswer }: ChoiceProps) {
+export function Choice({ draw, audience, busy, onBusyChange, onRecord, onAnswer }: ChoiceProps) {
   const [selected, setSelected] = useState<string>();
   const [library, setLibrary] = useState<'open' | 'closing'>();
   const [aside, setAside] = useState<Wheel>();
@@ -49,8 +42,7 @@ export function Choice({ draw, audience, busy, onBusyChange, onAside, onAnswer }
         onBusyChange={onBusyChange} afterDraw={revealed ? { label: '返回选择', action: leaveAside } : undefined}
         onDraw={() => {
           const item = drawAside(draw, aside, Math.random);
-          onAside({ wheelId: aside.id, title: wheelTitle(aside), itemId: item.id,
-            ordinal: aside.items.indexOf(item) + 1, text: item.text });
+          onRecord({ wheel: aside, item, outcome: '题外', preview: { items: aside.items, excluded: noExclusions } });
           setRevealed(true);
           return item;
         }} />

@@ -2,7 +2,7 @@
 
 import { Disc3, Download, Ellipsis, FolderOpen, Library, Maximize, Plus, Save } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { AsideRecord } from './Choice';
+import { Records, Replay, type RunLog, type RunRecord } from './RunLog';
 import { LibraryDialog } from './LibraryDialog';
 import {
   createRun, startFlow, wheelNeedsTarget,
@@ -50,7 +50,8 @@ export function App() {
   const restoreLibraryFocus = useRef(false);
   const [projectRevision, setProjectRevision] = useState(0);
   const [run, setRun] = useState(createRun);
-  const [asides, setAsides] = useState<AsideRecord[]>([]);
+  const [log, setLog] = useState<RunLog>();
+  const [replay, setReplay] = useState<RunRecord>();
   const [weightInputs, setWeightInputs] = useState<Map<string, WeightInput>>(() => new Map());
   const files = useRef<HTMLDivElement>(null);
   const audienceButton = useRef<HTMLButtonElement>(null);
@@ -60,7 +61,7 @@ export function App() {
   const index = selectedIndex === -1 ? 0 : selectedIndex;
   const wheel = project.wheels[index];
   const invalid = [...weightInputs.values()].some((input) => !input.valid);
-  const locked = busy || writing || !!entry || pending;
+  const locked = busy || writing || !!entry || pending || !!replay;
   const blocked = locked || invalid;
   const editing = view === 'editor' && wheel !== undefined;
   const onStage = !editing && view !== 'flows';
@@ -173,14 +174,20 @@ export function App() {
       if (targetId && !remaining.has(targetId)) setTargetId(undefined);
       const entityFacts = new Map(run.entityFacts);
       for (const id of entityFacts.keys()) if (!remaining.has(id)) entityFacts.delete(id);
-      setRun({ ...run, entityFacts });
+      const entityStats = run.entityStats && new Map(run.entityStats);
+      if (entityStats) for (const id of entityStats.keys()) if (!remaining.has(id)) entityStats.delete(id);
+      setRun({ ...run, entityFacts, entityStats });
     }
     update(next);
   }
 
+  function remember(record: RunRecord) {
+    setLog(previous => ({ record, previous, length: (previous?.length ?? 0) + 1 }));
+  }
+
   function startRun() {
     setRun(createRun());
-    setAsides([]);
+    setLog(undefined);
     setProjectRevision((revision) => revision + 1);
   }
 
@@ -243,16 +250,14 @@ export function App() {
           <button type="button" className="app-button" onClick={() => saveFile(download)}>
             <Download aria-hidden="true" /> 下载副本
           </button>
-          {!busy && asides.length > 0 && <details className="aside-records">
-            <summary>本局题外记录（{asides.length}）</summary>
-            <ol>{asides.map((entry, i) => <li key={i}>
-              {entry.title} · 第 {entry.ordinal} 项：{entry.text || '空白选项'}
-            </li>)}</ol>
-          </details>}
-          <button type="button" className="app-button" disabled={blocked || asides.length + run.results.size + run.facts.size + run.entityFacts.size === 0}
+          {!busy && log && <Records log={log} onReplay={onStage && !blocked ? record => {
+            files.current?.hidePopover();
+            setReplay(record);
+          } : undefined} />}
+          <button type="button" className="app-button" disabled={blocked || !log}
             onClick={() => {
               files.current?.hidePopover();
-              if (window.confirm('重新开局？本局结果、事实和题外记录将清空，工程里的转盘和规则不变。')) startRun();
+              if (window.confirm('重新开局？本局结果、事实、数值和记录将清空，工程里的转盘和规则不变。')) startRun();
             }}>重新开局</button>
           {recoveries.map((draft) => (
             <button key={draft.key} type="button" className="app-button" disabled={blocked}
@@ -278,8 +283,9 @@ export function App() {
           }} />}
         {onStage && <div className="app-stage" key={projectRevision}>
           {audience && <div className="stage__exit-area" onClick={exitAudience} aria-hidden="true" />}
-          {entry ? <FlowHost project={project} start={entry} run={run} audience={audience} busy={busy}
-            onAside={(record) => setAsides(history => [...history, record])}
+          {replay ? <Replay record={replay} audience={audience} busy={busy} onBusyChange={setBusy} onClose={() => setReplay(undefined)} />
+          : entry ? <FlowHost project={project} start={entry} run={run} audience={audience} busy={busy}
+            onRecord={remember}
             onResolve={setRun} onBusyChange={setBusy} onExit={() => setEntry(undefined)} />
           : wheel ? <>
             {!audience && wheelNeedsTarget(project, wheel) && <div className="flow-host-bar" inert={locked}>
@@ -287,7 +293,7 @@ export function App() {
                 <button type="button" className="app-button" onClick={() => setView('flows')}>前往流程创建对象</button>}
             </div>}
             <DrawHost key={JSON.stringify([wheel.id, targetId])} project={project} wheel={wheel} run={run}
-              targetId={targetId} audience={audience} busy={busy} onResolve={setRun} onPending={setPending}
+              targetId={targetId} audience={audience} busy={busy} onResolve={setRun} onPending={setPending} onRecord={remember}
               onBusyChange={setBusy} />
           </> : (
             <section className="app-empty" aria-labelledby="empty-title">
@@ -300,8 +306,8 @@ export function App() {
         {editing && (
           <Editor key={`${projectRevision}:${wheel.id}`} wheel={wheel} number={wheelNumber(wheel, index)} weightInputs={weightInputs}
             invalid={invalid} onEdit={editWheel} onWeightChange={setWeight} status={error ? '' : fileMessage}
-            project={project} run={run} targetId={targetId} onTarget={setTargetId} onRulesChange={(rules, facts) => {
-              const next = changeRules(project, run, rules, facts);
+            project={project} run={run} targetId={targetId} onTarget={setTargetId} onRulesChange={(rules, facts, stats) => {
+              const next = changeRules(project, run, rules, facts, stats);
               update(next.project);
               setRun(next.run);
             }} onRemove={removeItem} onDiscardInvalid={discardInvalid} onBack={() => select(wheel.id, 'stage')} />

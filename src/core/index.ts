@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { maxExtras, settle, type Extra } from './effects.ts';
+
 export { advanceFlow, flowProblem, startFlow, wheelNeedsTarget, type FlowCursor } from './flow.ts';
 
 export type WheelItem = { id: string; text: string; weight?: number };
 export type Wheel = { id: string; title: string; items: WheelItem[] };
 export type Fact = { id: string; name: string; scope?: 'target' };
+export type Stat = { id: string; name: string; scope?: 'target' };
 export type Entity = { id: string; name: string };
 export type FlowStep =
   | { id: string; kind: 'wheel'; wheelId: string; choose?: number }
@@ -15,22 +18,29 @@ export type Rule = { id: string; itemId: string } & (
   | { kind: 'fact'; factId: string; mode: 'require' | 'exclude' }
   | { kind: 'set'; factId: string; value: boolean }
   | { kind: 'redraw'; factId: string; when: boolean; remove: boolean }
+  | { kind: 'gain'; statId: string; amount: number }
+  | { kind: 'extra'; count: number }
+  | { kind: 'boost'; factId: string; factor: number }
 );
 export type Project =
-  | { version: 1; wheels: Wheel[]; facts?: never; rules?: never; entities?: never; flows?: never }
-  | { version: 2; wheels: Wheel[]; facts: Fact[]; rules: Rule[]; entities?: never; flows?: never }
-  | { version: 3; wheels: Wheel[]; facts: Fact[]; rules: Rule[]; entities: Entity[]; flows: Flow[] };
+  | { version: 1; wheels: Wheel[]; facts?: never; rules?: never; entities?: never; flows?: never; stats?: never }
+  | { version: 2; wheels: Wheel[]; facts: Fact[]; rules: Rule[]; entities?: never; flows?: never; stats?: never }
+  | { version: 3; wheels: Wheel[]; facts: Fact[]; rules: Rule[]; entities: Entity[]; flows: Flow[]; stats?: Stat[] };
 
 export type RunState = {
   results: ReadonlyMap<string, string>;
   facts: ReadonlySet<string>;
   entityFacts: ReadonlyMap<string, ReadonlySet<string>>;
+  stats?: ReadonlyMap<string, number>;
+  entityStats?: ReadonlyMap<string, ReadonlyMap<string, number>>;
 };
 type Redraw = { reason: string; remove: boolean };
 export type WheelPreview = {
   items: readonly WheelItem[];
   excluded: ReadonlyMap<string, string>;
   redraw?: ReadonlyMap<string, Redraw>;
+  adjustments?: ReadonlyMap<string, string>;
+  consumptions?: ReadonlyMap<Fact, string>;
   targetId?: string;
 };
 
@@ -126,8 +136,9 @@ export function previewWheel(project: Project, wheel: Wheel, run: RunState, targ
   if (targetId !== undefined) preview.targetId = targetId;
   if (project.version === 1 || !project.rules.length) return preview;
 
-  const targets = new Set<string>();
-  for (const item of wheel.items) targets.add(item.id);
+  const targets = positions(wheel.items);
+  let stats: Map<string, number> | undefined;
+  let boosts: Map<string, { fact: Fact; factor: number; number: number }[]> | undefined;
   // 按需索引事实和来源盘；每个来源盘的选项至多索引一次。
   let wheels: Map<string, number> | undefined;
   let facts: Map<string, number> | undefined;
@@ -135,9 +146,16 @@ export function previewWheel(project: Project, wheel: Wheel, run: RunState, targ
   let redraw: Map<string, Redraw> | undefined;
   for (let index = 0; index < project.rules.length; index++) {
     const rule = project.rules[index];
-    if (!targets.has(rule.itemId)) continue;
+    if (!targets.has(rule.itemId) || rule.kind === 'extra') continue;
     let reason: string;
-    if (rule.kind !== 'result') {
+    if (rule.kind === 'gain') {
+      if (targetId !== undefined) continue;
+      stats ??= positions(project.stats!);
+      const i = stats.get(rule.statId)!;
+      const stat = project.stats![i];
+      if (stat.scope !== 'target') continue;
+      reason = `第 ${i + 1} 项属性「${stat.name.trim() || '未命名属性'}」需要指定目标`;
+    } else if (rule.kind !== 'result') {
       if (rule.kind === 'set' && (project.version !== 3 || targetId !== undefined)) continue;
       facts ??= positions(project.facts);
       const i = facts.get(rule.factId)!;
@@ -151,6 +169,15 @@ export function previewWheel(project: Project, wheel: Wheel, run: RunState, targ
         if (rule.kind === 'set') continue;
         const present = scoped ? run.entityFacts.get(targetId!)?.has(fact.id) ?? false : run.facts.has(fact.id);
         status = present ? '已成立' : '尚未成立';
+        if (rule.kind === 'boost') {
+          if (present && weightOf(wheel.items[targets.get(rule.itemId)!]) > 0) {
+            boosts ??= new Map();
+            const entries = boosts.get(rule.itemId) ?? [];
+            entries.push({ fact, factor: rule.factor, number: index + 1 });
+            boosts.set(rule.itemId, entries);
+          }
+          continue;
+        }
         if (rule.kind === 'redraw') {
           if (present === rule.when) {
             const action = rule.remove ? '本次移除后重抽' : '保留在原池重抽';
@@ -184,7 +211,39 @@ export function previewWheel(project: Project, wheel: Wheel, run: RunState, targ
     const previous = excluded.get(rule.itemId);
     excluded.set(rule.itemId, previous ? `${previous}；${reason}` : reason);
   }
-  if (excluded.size) preview.items = wheel.items.filter((item) => !excluded.has(item.id));
+  // 资格判定结束后才应用倍率。保留首次入池时的消耗来源，不随入选或作废缩池而丢失。
+  if (excluded.size || boosts) {
+    const items: WheelItem[] = [];
+    let adjustments: Map<string, string> | undefined;
+    let consumptions: Map<Fact, string> | undefined;
+    for (const item of wheel.items) {
+      if (excluded.has(item.id)) continue;
+      const entries = boosts?.get(item.id);
+      if (!entries) {
+        items.push(item);
+        continue;
+      }
+      const base = weightOf(item);
+      let weight = base;
+      const reasons: string[] = [];
+      for (const { fact, factor, number } of entries) {
+        weight *= factor;
+        reasons.push(`第 ${number} 条规则，事实「${fact.name.trim() || '未命名事实'}」× ${factor}`);
+        consumptions ??= new Map();
+        const source = `第 ${number} 条规则「${item.text.trim() || '空白选项'}」× ${factor}`;
+        const previous = consumptions.get(fact);
+        consumptions.set(fact, previous ? `${previous}、${source}` : source);
+      }
+      // 正权重乘积下溢不能视为作者指定的零权重，交给 summarize 拒绝整次抽取。
+      const valid = Number.isFinite(weight) && weight > 0;
+      items.push({ ...item, weight: valid ? weight : NaN });
+      adjustments ??= new Map();
+      adjustments.set(item.id, `权重 ${base} → ${valid ? weight : '超出范围'}：${reasons.join('；')}；本盘有效结算时消耗`);
+    }
+    preview.items = items;
+    if (adjustments) preview.adjustments = adjustments;
+    if (consumptions) preview.consumptions = consumptions;
+  }
   if (redraw) preview.redraw = redraw;
   return preview;
 }
@@ -197,8 +256,9 @@ export type Draw = Readonly<{
   count: number;
   options: readonly WheelItem[];
 }> & (
-  | { readonly status: 'ready'; readonly weights: Weights; readonly retries: number; problem?: never }
-  | { readonly status: 'waiting' | 'done'; problem?: never }
+  | { readonly status: 'ready'; readonly weights: Weights; readonly retries: number; readonly chain?: Extra; problem?: never }
+  | { readonly status: 'waiting'; problem?: never }
+  | { readonly status: 'done'; readonly extra?: Extra; readonly changes?: readonly string[]; problem?: never }
   | { readonly status: 'blocked'; readonly problem: string }
 );
 
@@ -213,13 +273,24 @@ export function startDraw(project: Project, wheel: Wheel, run: RunState, targetI
   return prepare(project, wheel, run, previewWheel(project, wheel, run, targetId), choose ?? 1, []);
 }
 
+export function continueDraw(done: Draw): Draw {
+  if (done.status !== 'done' || !done.extra) throw new RangeError('当前判定没有待追加的抽取');
+  const { project, wheel, run, extra, preview } = done;
+  if (extra.used >= maxExtras) {
+    const problem = `已连续追加 ${maxExtras} 次，停止追加抽取。超限来源：${extra.source}`;
+    return { project, wheel, run, preview, count: 1, options: [], status: 'blocked', problem };
+  }
+  return prepare(project, wheel, run, previewWheel(project, wheel, run, preview.targetId), 1, [], extra);
+}
+
 function prepare(
   project: Project, wheel: Wheel, run: RunState, preview: WheelPreview, count: number, options: readonly WheelItem[],
+  chain?: Extra,
 ): Draw {
   const weights = summarize(preview.items);
   const needed = count - options.length;
   if (weights.ok && weights.positive >= needed) {
-    return { project, wheel, run, preview, count, options, status: 'ready', weights, retries: 0 };
+    return { project, wheel, run, preview, count, options, status: 'ready', weights, retries: 0, chain };
   }
   const problem = weights.ok ? `可抽取的选项数量不足：还需 ${needed} 项，只有 ${weights.positive} 项权重大于零`
     : weights.reason === 'empty' ? '没有合法选项，请检查转盘选项和资格条件'
@@ -271,7 +342,7 @@ export function drawNext(draw: Draw, nextPoint: () => number): { item: WheelItem
     ...preview, items: preview.items.filter(entry => entry.id !== item.id),
     excluded: new Map(preview.excluded).set(item.id, redraw?.reason ?? '本次已经入选'),
   };
-  const next = prepare(project, wheel, run, remaining, count, options);
+  const next = prepare(project, wheel, run, remaining, count, options, draw.chain);
   return redraw ? { item, draw: next, voidReason: redraw.reason } : { item, draw: next };
 }
 
@@ -282,45 +353,9 @@ export function answerDraw(draw: Draw, itemId: string): Draw {
   return settle(draw, item);
 }
 
-function settle(draw: Draw, item: WheelItem): Draw {
-  const { project, wheel, run, preview, count, options } = draw;
-  const { targetId } = preview;
-  const results = run.results.get(wheel.id) === item.id ? run.results : new Map(run.results).set(wheel.id, item.id);
-  // 重新抽取只覆盖该盘的结果；事实只由命中选项的写入规则改变。
-  let facts: Set<string> | undefined;
-  let owned: Set<string> | undefined;
-  if (project.rules) {
-    let factIndex: Map<string, number> | undefined;
-    for (const rule of project.rules) {
-      if (rule.kind !== 'set' || rule.itemId !== item.id) continue;
-      let changed: Set<string>;
-      if (project.version === 3) factIndex ??= positions(project.facts);
-      if (factIndex && project.facts[factIndex.get(rule.factId)!].scope === 'target') {
-        if (targetId === undefined) throw new RangeError('结算此选项需要指定目标');
-        const current = run.entityFacts.get(targetId);
-        if ((current?.has(rule.factId) ?? false) === rule.value) continue;
-        changed = owned ??= new Set(current);
-      } else {
-        if (run.facts.has(rule.factId) === rule.value) continue;
-        changed = facts ??= new Set(run.facts);
-      }
-      if (rule.value) changed.add(rule.factId);
-      else changed.delete(rule.factId);
-    }
-  }
-  let entityFacts = run.entityFacts;
-  if (owned) {
-    const updated = new Map(entityFacts);
-    if (owned.size) updated.set(targetId!, owned);
-    else updated.delete(targetId!);
-    entityFacts = updated;
-  }
-  return { project, wheel, preview, count, options, status: 'done', run: { results, facts: facts ?? run.facts, entityFacts } };
-}
-
 const projectFields = ['version', 'wheels'];
 const rulesProjectFields = [...projectFields, 'facts', 'rules'];
-const flowProjectFields = [...rulesProjectFields, 'entities', 'flows'];
+const flowProjectFields = [...rulesProjectFields, 'entities', 'flows', 'stats'];
 const wheelFields = ['id', 'title', 'items'];
 const itemFields = ['id', 'text', 'weight'];
 
@@ -333,6 +368,9 @@ const resultRuleFields = ['id', 'itemId', 'kind', 'sourceWheelId', 'sourceItemId
 const factRuleFields = ['id', 'itemId', 'kind', 'factId', 'mode'];
 const setRuleFields = ['id', 'itemId', 'kind', 'factId', 'value'];
 const redrawRuleFields = ['id', 'itemId', 'kind', 'factId', 'when', 'remove'];
+const gainRuleFields = ['id', 'itemId', 'kind', 'statId', 'amount'];
+const extraRuleFields = ['id', 'itemId', 'kind', 'count'];
+const boostRuleFields = ['id', 'itemId', 'kind', 'factId', 'factor'];
 
 function requireFields(data: object, path: string, fields: readonly string[]) {
   const unknownField = Object.keys(data).find((key) => !fields.includes(key));
@@ -358,10 +396,13 @@ function requireId(id: unknown, used: ReadonlySet<string> | ReadonlyMap<string, 
   return id;
 }
 
-function parseRules(data: unknown, owners: ReadonlyMap<string, string>, factIds: ReadonlySet<string>, version: 2 | 3): Rule[] {
+function parseRules(
+  data: unknown, owners: ReadonlyMap<string, string>, factIds: ReadonlySet<string>, version: 2 | 3, statIds?: ReadonlySet<string>,
+): Rule[] {
   const rules: Rule[] = [];
   const ruleIds = new Set<string>();
   const writes = new Map<string, Set<string>>();
+  const boosts = new Map<string, Set<string>>();
   const redraws = new Set<string>();
   for (const entry of requireList(data, 'rules')) {
     const path = `rules[${rules.length}]`;
@@ -370,7 +411,34 @@ function parseRules(data: unknown, owners: ReadonlyMap<string, string>, factIds:
     ruleIds.add(id);
     const { itemId, kind, factId, value, mode, sourceWheelId, sourceItemId } = rule;
     if (typeof itemId !== 'string' || !owners.has(itemId)) throw new TypeError(`${path}.itemId 未指向已有选项`);
-    if (kind === 'redraw' && version === 3) {
+    if (kind === 'gain' && version === 3) {
+      requireFields(rule, path, gainRuleFields);
+      const { statId, amount } = rule;
+      if (typeof statId !== 'string' || !statIds?.has(statId)) throw new TypeError(`${path}.statId 未指向已有属性`);
+      if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount === 0) {
+        throw new TypeError(`${path}.amount 必须是非零安全整数`);
+      }
+      rules.push({ id, itemId, kind, statId, amount });
+    } else if (kind === 'extra' && version === 3) {
+      requireFields(rule, path, extraRuleFields);
+      const { count } = rule;
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) {
+        throw new TypeError(`${path}.count 必须是正安全整数`);
+      }
+      rules.push({ id, itemId, kind, count });
+    } else if (kind === 'boost' && version === 3) {
+      requireFields(rule, path, boostRuleFields);
+      const { factor } = rule;
+      if (typeof factId !== 'string' || !factIds.has(factId)) throw new TypeError(`${path}.factId 未指向已有事实`);
+      if (typeof factor !== 'number' || !Number.isFinite(factor) || factor <= 0 || factor === 1) {
+        throw new TypeError(`${path}.factor 必须是不等于 1 的有限正数`);
+      }
+      const applied = boosts.get(itemId) ?? new Set<string>();
+      if (applied.has(factId)) throw new TypeError(`${path} 同一选项不能重复指定同一事实的倍率`);
+      applied.add(factId);
+      boosts.set(itemId, applied);
+      rules.push({ id, itemId, kind, factId, factor });
+    } else if (kind === 'redraw' && version === 3) {
       requireFields(rule, path, redrawRuleFields);
       if (typeof factId !== 'string' || !factIds.has(factId)) throw new TypeError(`${path}.factId 未指向已有事实`);
       const { when, remove } = rule;
@@ -463,6 +531,25 @@ function parseFlows(data: unknown, wheels: ReadonlySet<string>, entities: Readon
   });
 }
 
+function parseScoped(data: unknown, field: 'facts' | 'stats', scoped: boolean) {
+  const ids = new Set<string>();
+  const entries: (Fact | Stat)[] = [];
+  for (const entry of requireList(data, field)) {
+    const path = `${field}[${entries.length}]`;
+    const record = requireRecord(entry, path, scoped ? factFields : namedFields);
+    const id = requireId(record.id, ids, path);
+    ids.add(id);
+    const name = requireName(record.name, path);
+    if (Object.hasOwn(record, 'scope')) {
+      if (record.scope !== 'target') throw new TypeError(`${path}.scope 必须是 target`);
+      entries.push({ id, name, scope: record.scope });
+    } else {
+      entries.push({ id, name });
+    }
+  }
+  return { entries, ids };
+}
+
 export function parseProject(data: unknown): Project {
   const project = requireRecord(data, '工程');
   const { version } = project;
@@ -499,22 +586,9 @@ export function parseProject(data: unknown): Project {
   }
   if (version === 1) return { version, wheels };
 
-  const factIds = new Set<string>();
-  const facts: Fact[] = [];
-  for (const entry of requireList(project.facts, 'facts')) {
-    const path = `facts[${facts.length}]`;
-    const fact = requireRecord(entry, path, version === 3 ? factFields : namedFields);
-    const id = requireId(fact.id, factIds, path);
-    factIds.add(id);
-    const name = requireName(fact.name, path);
-    if (Object.hasOwn(fact, 'scope')) {
-      if (fact.scope !== 'target') throw new TypeError(`${path}.scope 必须是 target`);
-      facts.push({ id, name, scope: fact.scope });
-    } else {
-      facts.push({ id, name });
-    }
-  }
-  const rules = parseRules(project.rules, owners, factIds, version);
+  const { entries: facts, ids: factIds } = parseScoped(project.facts, 'facts', version === 3);
+  const stats = Object.hasOwn(project, 'stats') ? parseScoped(project.stats, 'stats', true) : undefined;
+  const rules = parseRules(project.rules, owners, factIds, version, stats?.ids);
   if (version === 2) return { version, wheels, facts, rules };
 
   const entities: Entity[] = [];
@@ -526,5 +600,7 @@ export function parseProject(data: unknown): Project {
     entityIds.add(id);
     entities.push({ id, name: requireName(entity.name, path) });
   }
-  return { version, wheels, facts, rules, entities, flows: parseFlows(project.flows, wheelIds, entityIds) };
+  const parsed: Project = { version, wheels, facts, rules, entities, flows: parseFlows(project.flows, wheelIds, entityIds) };
+  if (stats) parsed.stats = stats.entries;
+  return parsed;
 }
