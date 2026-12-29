@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { useState } from 'react';
+import { X } from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { Wheel, WheelItem, WheelPreview } from '../core';
 import { Stage } from './Stage';
+import { revealDelay, useAutoAdvance, useAutomatic } from './useAutoAdvance';
 import { wheelTitle } from './wheelEditing';
 
 // 保存当时的定义和候选引用，不从已被作者修改的工程重算一次判定。
@@ -18,8 +20,22 @@ export type RunRecord = {
 
 export type RunLog = { record: RunRecord; length: number; previous?: RunLog };
 
-export function Records({ log, onReplay }: { log: RunLog; onReplay?: (record: RunRecord) => void }) {
+function chronologicalRecords(log: RunLog) {
+  const records = new Array<RunRecord>(log.length);
+  for (let node: RunLog | undefined = log; node; node = node.previous) {
+    records[node.length - 1] = node.record;
+  }
+  return records;
+}
+
+export function Records({ log, onReplay }: { log?: RunLog; onReplay?: (records: readonly RunRecord[]) => void }) {
+  const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // 切换到重放会立即移除触发按钮，不能等浏览器再执行它的默认关闭行为。
+  function play(records: readonly RunRecord[]) {
+    panel.current!.hidePopover();
+    onReplay!(records);
+  }
   const entries = [];
   if (open) {
     for (let node: RunLog | undefined = log; node; node = node.previous) {
@@ -32,34 +48,74 @@ export function Records({ log, onReplay }: { log: RunLog; onReplay?: (record: Ru
         {record.reason && <small>{record.reason}</small>}
         {record.changes?.map((change, i) => <small key={i}>{change}</small>)}
         {preview && onReplay && <button type="button" className="app-button app-button-outline"
-          onClick={() => onReplay(record)}>重放揭晓</button>}
+          onClick={() => play([record])}>重放这次抽取</button>}
       </li>);
     }
   }
-  return <details className="run-records" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>本局记录（{log.length}）</summary>
-    {open && <>
-      <p>{onReplay ? '重放只展示当时的判定，不重复结算。' : '回到自由主持的舞台后可重放揭晓。'}</p>
+  return <div ref={panel} className="stage__popover run-records" popover="auto" id="app-records" role="dialog"
+    aria-labelledby="records-title" onToggle={event => setOpen(event.newState === 'open')}>
+    <div className="stage__popover-heading">
+      <h2 id="records-title">本局记录{log && `（${log.length}）`}</h2>
+      <button type="button" className="app-button app-icon" aria-label="关闭本局记录" popoverTarget="app-records" popoverTargetAction="hide">
+        <X aria-hidden="true" />
+      </button>
+    </div>
+    {!log ? <p>本局还没有记录。转盘停稳后，可以在这里回看结果。</p> : open && <>
+      <p>{onReplay ? '重放不会重新抽取或结算。' : '结束当前操作并返回舞台后，即可重放。'}</p>
+      {onReplay && log.length > 1 && <button type="button" className="app-button app-button-primary"
+        onClick={() => play(chronologicalRecords(log))}>连续播放本局</button>}
       <ol reversed>{entries}</ol>
     </>}
-  </details>;
+  </div>;
 }
 
-export function Replay({ record, audience, busy, onBusyChange, onClose }: {
+export function SelectionReveal({ record, automatic, last, onNext }: {
   record: RunRecord;
+  automatic: boolean;
+  last: boolean;
+  onNext: () => void;
+}) {
+  useAutoAdvance(automatic && !last, revealDelay, onNext);
+  const { wheel, item, outcome } = record;
+  const ordinal = wheel.items.findIndex(entry => entry.id === item.id) + 1;
+  return <section className="draw-panel" aria-label="选择结果">
+    <div role="status" aria-atomic="true">
+      <h1>玩家选定：<span style={{ whiteSpace: 'pre-wrap' }}>{item.text.trim() || '空白选项'}</span></h1>
+      <p>{wheelTitle(wheel)} · 原第 {ordinal} 项{outcome === '中止' && ' · 结算中止'}</p>
+    </div>
+    <button type="button" className="app-button app-button-primary selection-next" onClick={onNext}>
+      {last ? '返回舞台' : '下一步'}
+    </button>
+  </section>;
+}
+
+export function Replay({ records, audience, busy, onBusyChange, onClose }: {
+  records: readonly RunRecord[];
   audience: boolean;
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
   onClose: () => void;
 }) {
-  const [started, setStarted] = useState(false);
+  const sequence = records.length > 1;
+  const [automatic, setAutomatic] = useAutomatic(sequence && audience, sequence);
+  const [index, setIndex] = useState(0);
+  const [startedIndex, setStartedIndex] = useState<number>();
+  const record = records[index];
+  const last = index === records.length - 1;
+  const onNext = last ? onClose : () => setIndex(index + 1);
+
   return <>
-    {!audience && <div className="flow-host-bar">
-      <span>重放揭晓 · 不改变本局</span>
-      <button type="button" className="app-button" disabled={busy} onClick={onClose}>退出重放</button>
+    {(!audience || sequence) && <div className="flow-host-bar">
+      {!audience && <span>{sequence ? `重放本局 · 第 ${index + 1} / ${records.length} 条` : '重放这次抽取'} · 不改变本局</span>}
+      {sequence && <button type="button" className="app-button flow-auto" aria-pressed={automatic}
+        onClick={() => setAutomatic(!automatic)}>{automatic ? '转为手动' : '自动运行'}</button>}
+      {!audience && <button type="button" className="app-button" disabled={busy} onClick={onClose}>退出重放</button>}
     </div>}
-    <Stage wheel={record.wheel} preview={record.preview!} audience={audience} onBusyChange={onBusyChange}
-      onDraw={() => { setStarted(true); return record.item; }}
-      afterDraw={started ? { label: '返回舞台', outcome: record.outcome, action: onClose } : undefined} />
+    {record.preview ? <Stage key={index} wheel={record.wheel} preview={record.preview} audience={audience}
+      automatic={automatic} onBusyChange={onBusyChange} onDraw={() => { setStartedIndex(index); return record.item; }}
+      afterDraw={startedIndex === index ? {
+        label: last ? '返回舞台' : '下一步', outcome: record.outcome, action: onNext, hold: last,
+      } : undefined} /> :
+      <SelectionReveal key={index} record={record} automatic={automatic} last={last} onNext={onNext} />}
   </>;
 }

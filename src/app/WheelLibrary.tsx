@@ -148,7 +148,7 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
       <div className="app-library-panel">
         <header className="app-library-heading">
           <div>
-            <Dialog.Title id="library-title">{edit ? '盘库' : '选择题外盘'}</Dialog.Title>
+            <Dialog.Title id="library-title">{edit ? '盘库' : '选择临时转盘'}</Dialog.Title>
             <Dialog.Description role="status">{search ? `匹配 ${matches} / ${wheels.length} 个转盘` : `${wheels.length} 个转盘`}</Dialog.Description>
           </div>
           <Dialog.Close className="app-button app-icon" title="关闭盘库" aria-label="关闭盘库">
@@ -167,7 +167,7 @@ export function WheelLibrary({ open, returnFocus, wheels, selectedId, onClose, o
               }} />
           </label>
           {edit && <button type="button" className="app-button app-button-primary" onClick={() => leave(edit.onCreate)}>
-            <Plus aria-hidden="true" /> 新建
+            <Plus aria-hidden="true" /> 新建转盘
           </button>}
         </div>
         <div className="app-library-results">
