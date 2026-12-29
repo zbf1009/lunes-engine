@@ -6,7 +6,7 @@ import {
   type Draw, type FlowCursor, type Project, type RunState, type Wheel, type WheelItem,
 } from '../core';
 import { Choice } from './Choice';
-import type { RunRecord } from './RunLog';
+import { SelectionReveal, type RunRecord } from './RunLog';
 import { Stage } from './Stage';
 import { wheelTitle } from './wheelEditing';
 import './drawHost.css';
@@ -17,7 +17,7 @@ interface DrawHostProps {
   run: RunState;
   targetId?: string;
   choose?: number;
-  flow?: { cursor: FlowCursor; advance: (next: FlowCursor | null) => void };
+  flow?: { cursor: FlowCursor; advance: (next: FlowCursor | null) => void; automatic: boolean };
   audience: boolean;
   busy: boolean;
   onPending?: (pending: boolean) => void;
@@ -31,6 +31,7 @@ type Progress = {
   extraIndex: number;
   panel?: boolean;
   reveal?: { outcome: string; reason?: string };
+  selection?: RunRecord;
 };
 
 // 主线独占输入来源；插盘和演出落点使用 Math.random，不挤占主线输入。
@@ -54,9 +55,11 @@ export function DrawHost({ project, wheel, run, targetId, choose, flow, audience
     if (cursor) parts.push(`${cursor.flows.get(cursor.flowId)!.name || '未命名流程'} · 第 ${cursor.stepIndex + 1} 步`);
     if (targetId) parts.push(project.entities!.find(entity => entity.id === targetId)!.name || '未命名对象');
     if (extraIndex) parts.push(`第 ${extraIndex} 次追加`);
-    onRecord({ wheel, item, outcome, source: parts.join(' · '), preview: answer ? undefined : draw.preview,
-      reason: reason ?? result.problem, changes: result.status === 'done' ? result.changes : undefined });
+    const entry = { wheel, item, outcome, source: parts.join(' · '), preview: answer ? undefined : draw.preview,
+      reason: reason ?? result.problem, changes: result.status === 'done' ? result.changes : undefined };
+    onRecord(entry);
     if (result.status === 'done') onResolve(result.run);
+    return entry;
   }
 
   function spin() {
@@ -83,12 +86,18 @@ export function DrawHost({ project, wheel, run, targetId, choose, flow, audience
     onPending?.(false);
   }
 
+  if (progress?.selection && draw.status === 'done' && flow) {
+    const next = draw.extra ? null : advanceFlow(flow.cursor);
+    return <SelectionReveal record={progress.selection} audience={audience} automatic={flow.automatic}
+      last={!next && !draw.extra} onNext={() => draw.extra ? beginExtra(draw) : flow.advance(next)} />;
+  }
   if (progress?.panel && draw.status === 'waiting' && flow) {
     return <Choice draw={draw} audience={audience} busy={busy} onBusyChange={onBusyChange} onRecord={onRecord} onAnswer={(id) => {
       const result = answerDraw(draw, id);
       const item = draw.options.find(entry => entry.id === id)!;
-      record(item, result, result.status === 'done' ? '选定' : '中止', undefined, true);
+      const selection = record(item, result, result.status === 'done' ? '选定' : '中止', undefined, true);
       if (result.status !== 'done') setProgress({ draw: result, extraIndex, panel: true });
+      else if (flow.automatic) setProgress({ draw: result, extraIndex, selection });
       else if (result.extra) beginExtra(result);
       else flow.advance(advanceFlow(flow.cursor));
     }} />;
@@ -110,7 +119,7 @@ export function DrawHost({ project, wheel, run, targetId, choose, flow, audience
       afterDraw = { label: `追加抽取（${draw.extra.remaining}）`, outcome, action: () => beginExtra(draw) };
     } else if (draw.status === 'done' && flow) {
       const next = advanceFlow(flow.cursor);
-      afterDraw = { label: next ? '下一步' : '返回自由主持', outcome, action: () => flow.advance(next) };
+      afterDraw = { label: next ? '下一步' : '返回自由主持', outcome, hold: !next, action: () => flow.advance(next) };
     } else if (draw.status === 'ready') {
       afterDraw = { label: reason ? '补抽' : '下一抽', outcome };
     } else {
@@ -124,7 +133,7 @@ export function DrawHost({ project, wheel, run, targetId, choose, flow, audience
       {progress.reveal?.reason && <span>{progress.reveal.reason}</span>}
       {!flow && <button type="button" className="app-button" onClick={cancel}>结束本次抽取</button>}
     </div>}
-    <Stage key={revision} wheel={wheel} preview={draw.preview} audience={audience} afterDraw={afterDraw}
+    <Stage key={revision} wheel={wheel} preview={draw.preview} audience={audience} afterDraw={afterDraw} automatic={flow?.automatic}
       onDraw={spin} onBusyChange={onBusyChange} />
   </>;
 }

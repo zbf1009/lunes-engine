@@ -18,8 +18,17 @@
 .draw-options input { flex: none; width: 18px; height: 18px; margin: 0; }
 .draw-options span { flex: 1; white-space: pre-wrap; }
 .draw-options small { flex: none; }
-.draw-note { justify-content: center; padding-inline: var(--app-gutter); font-size: .875rem; }
-.draw-note > span { max-height: 5em; overflow: auto; overflow-wrap: anywhere; }
+.draw-note {
+  justify-content: center;
+  gap: .375rem;
+  min-width: 0;
+  padding-inline: var(--app-gutter);
+  font-size: .875rem;
+  line-height: 1.4;
+}
+.draw-note > span { max-height: 2.8em; overflow: auto; overflow-wrap: anywhere; }
+.draw-note > span:has(+ span) { min-width: 4em; }
+.draw-note > .app-button { flex: none; padding-inline: .375rem; }
 .draw-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .run-records { margin: 0 12px; font-size: .875rem; overflow-wrap: anywhere; }
 .run-records summary { padding: 10px 0; cursor: pointer; }

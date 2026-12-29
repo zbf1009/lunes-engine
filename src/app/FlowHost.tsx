@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { useState } from 'react';
+import { useAutomatic } from './useAutoAdvance';
 import type { FlowCursor, Project, RunState } from '../core';
 import type { RunRecord } from './RunLog';
 import { DrawHost } from './DrawHost';
@@ -20,6 +21,7 @@ interface FlowHostProps {
 
 export function FlowHost({ project, start, run, audience, busy, onResolve, onBusyChange, onRecord, onExit }: FlowHostProps) {
   const [position, setPosition] = useState({ cursor: start, turn: 0 });
+  const [automatic, setAutomatic] = useAutomatic(audience, false);
   const { cursor, turn } = position;
   const flow = cursor.flows.get(cursor.flowId)!;
   const step = flow.steps[cursor.stepIndex];
@@ -34,14 +36,17 @@ export function FlowHost({ project, start, run, audience, busy, onResolve, onBus
 
   return <>
     {!audience && <div className="flow-host-bar">
-      <span>{flow.name.trim() || '未命名流程'} · 第 {cursor.stepIndex + 1} / {flow.steps.length} 步</span>
-      {target >= 0 && <span>对象：{entityLabel(project.entities![target], target)}</span>}
+      <span className="flow-progress"><span title={flow.name}>{flow.name.trim() || '未命名流程'}</span> · 第 {cursor.stepIndex + 1} / {flow.steps.length} 步</span>
+      {target >= 0 && <span title={project.entities![target].name}>对象：{entityLabel(project.entities![target], target)}</span>}
+      <button type="button" className="app-button flow-auto" aria-pressed={automatic}
+        title="自动起转、揭晓和切盘；遇到选择等待确认。观众画面按 A 切换。"
+        onClick={() => setAutomatic(!automatic)}>{automatic ? '转为手动' : '自动运行'}</button>
       <button type="button" className="app-button" disabled={busy} onClick={() => {
         if (window.confirm('结束流程并返回自由主持？已经结算的结果和事实会保留。')) onExit();
       }}>退出流程</button>
     </div>}
     <DrawHost key={turn} project={project} wheel={wheel} run={run} targetId={cursor.targetId}
-      flow={{ cursor, advance }} choose={step.kind === 'wheel' ? step.choose : undefined} onRecord={onRecord}
+      flow={{ cursor, advance, automatic }} choose={step.kind === 'wheel' ? step.choose : undefined} onRecord={onRecord}
       audience={audience} busy={busy} onResolve={onResolve} onBusyChange={onBusyChange} />
   </>;
 }

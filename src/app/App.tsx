@@ -43,6 +43,7 @@ export function App() {
   const [targetId, setTargetId] = useState<string>();
   const [entry, setEntry] = useState<FlowCursor>();
   const [audience, setAudience] = useState(false);
+  const shell = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [library, setLibrary] = useState<'open' | 'closing'>();
@@ -51,7 +52,7 @@ export function App() {
   const [projectRevision, setProjectRevision] = useState(0);
   const [run, setRun] = useState(createRun);
   const [log, setLog] = useState<RunLog>();
-  const [replay, setReplay] = useState<RunRecord>();
+  const [replay, setReplay] = useState<readonly RunRecord[]>();
   const [weightInputs, setWeightInputs] = useState<Map<string, WeightInput>>(() => new Map());
   const files = useRef<HTMLDivElement>(null);
   const audienceButton = useRef<HTMLButtonElement>(null);
@@ -65,6 +66,31 @@ export function App() {
   const blocked = locked || invalid;
   const editing = view === 'editor' && wheel !== undefined;
   const onStage = !editing && view !== 'flows';
+
+  // 浏览器全屏放大时只缩放入场画幅，不用新增的像素重新决定标签或图例。
+  // 真正缩小窗口或转为窄屏时恢复响应式构图，避免把文字压到不可读。
+  useLayoutEffect(() => {
+    if (!audience) return;
+    const frame = shell.current!;
+    const width = frame.clientWidth;
+    const height = frame.clientHeight;
+    function fit() {
+      const scale = Math.min(window.innerWidth / width, window.innerHeight / height);
+      if (scale < 1 || (width === window.innerWidth && height === window.innerHeight)) {
+        frame.removeAttribute('style');
+        return;
+      }
+      Object.assign(frame.style, {
+        position: 'fixed', top: '50%', left: '50%', width: `${width}px`, height: `${height}px`,
+        transform: `translate(-50%, -50%) scale(${scale})`,
+      });
+    }
+    window.addEventListener('resize', fit);
+    return () => {
+      window.removeEventListener('resize', fit);
+      frame.removeAttribute('style');
+    };
+  }, [audience]);
 
   const exitAudience = useCallback(() => {
     restoreAudienceFocus.current = true;
@@ -208,8 +234,9 @@ export function App() {
 
   const fileMessage = error || (writing ? '正在处理工程…' : status);
 
-  return (
-    <div className={onStage ? 'app-shell app-hosting' : 'app-shell'}>
+  return <>
+    {audience && <div className="stage__exit-area" onClick={exitAudience} aria-hidden="true" />}
+    <div ref={shell} className={`app-shell${onStage ? ' app-hosting' : ''}${audience ? ' app-audience-mode' : ''}`}>
       {!audience && <header className="app-header" inert={library === 'open'}>
         <span className="app-brand"><Disc3 aria-hidden="true" />轮司 <span>Lunes</span></span>
         <nav className="app-nav" aria-label="工作区">
@@ -233,11 +260,11 @@ export function App() {
           <button type="button" className="app-button app-icon" aria-label="更多文件操作" title="更多文件操作"
             popoverTarget="app-files"><Ellipsis aria-hidden="true" /></button>
           <button type="button" className="app-button app-header-tool app-audience" ref={audienceButton}
-            aria-label="观众画面" aria-describedby="app-audience-guide" title="观众画面 · 空格或点盘控制；Esc 或点右上角退出"
+            aria-label="观众画面" aria-describedby="app-audience-guide" title="观众画面 · 空格或点盘控制；A 切换流程或连播的自动运行；Esc 或点右上角退出"
             disabled={!onStage || writing || !wheel} onClick={() => setAudience(true)}>
             <Maximize aria-hidden="true" /><span>观众画面</span>
           </button>
-          <span className="app-visually-hidden" id="app-audience-guide">空格或点盘控制；Esc 或点右上角退出。</span>
+          <span className="app-visually-hidden" id="app-audience-guide">空格或点盘控制；流程或连续播放中按 A 切换自动运行；Esc 或点右上角退出。</span>
         </div>
         <div className="app-file-options" id="app-files" popover="auto" ref={files}>
           <button type="button" className="app-button app-compact-file" disabled={blocked} onClick={() => { void openFile(); }}>
@@ -250,9 +277,9 @@ export function App() {
           <button type="button" className="app-button" onClick={() => saveFile(download)}>
             <Download aria-hidden="true" /> 下载副本
           </button>
-          {!busy && log && <Records log={log} onReplay={onStage && !blocked ? record => {
+          {!busy && log && <Records log={log} onReplay={onStage && !blocked ? records => {
             files.current?.hidePopover();
-            setReplay(record);
+            setReplay(records);
           } : undefined} />}
           <button type="button" className="app-button" disabled={blocked || !log}
             onClick={() => {
@@ -282,8 +309,7 @@ export function App() {
             setView('stage');
           }} />}
         {onStage && <div className="app-stage" key={projectRevision}>
-          {audience && <div className="stage__exit-area" onClick={exitAudience} aria-hidden="true" />}
-          {replay ? <Replay record={replay} audience={audience} busy={busy} onBusyChange={setBusy} onClose={() => setReplay(undefined)} />
+          {replay ? <Replay records={replay} audience={audience} busy={busy} onBusyChange={setBusy} onClose={() => setReplay(undefined)} />
           : entry ? <FlowHost project={project} start={entry} run={run} audience={audience} busy={busy}
             onRecord={remember}
             onResolve={setRun} onBusyChange={setBusy} onExit={() => setEntry(undefined)} />
@@ -319,5 +345,5 @@ export function App() {
         onSelect={(id) => select(id, 'stage')} edit={{ onCreate: () => addWheel(), onCopy: addWheel,
           onRename: (entry, title) => editWheel({ ...entry, title }), onDelete: deleteWheel }} />}
     </div>
-  );
+  </>;
 }

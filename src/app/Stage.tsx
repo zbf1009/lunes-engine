@@ -3,6 +3,7 @@
 import { ArrowRight, Pause, Play, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Wheel, WheelItem, WheelPreview } from '../core/index';
+import { entryDelay, revealDelay, useAutoAdvance } from './useAutoAdvance';
 import { StageCandidates, StageDetails } from './StageDetails';
 import { pointerFocus, StageFocusPane, type FocusPainter } from './StageFocusPane';
 import {
@@ -20,7 +21,8 @@ type StageProps = {
   wheel: Wheel;
   preview: WheelPreview;
   onDraw: () => WheelItem;
-  afterDraw?: { label: string; outcome?: string; action?: () => void };
+  afterDraw?: { label: string; outcome?: string; action?: () => void; hold?: boolean };
+  automatic?: boolean;
   audience: boolean;
   onBusyChange: (busy: boolean) => void;
 };
@@ -36,7 +38,7 @@ function label(sector: WheelSector, { mode, size }: WheelLabels) {
   ))}</text>;
 }
 
-export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChange }: StageProps) {
+export function Stage({ wheel, preview, onDraw, afterDraw, automatic, audience, onBusyChange }: StageProps) {
   const [spin, setSpin] = useState<WheelSpin | null>(null);
   const currentSpin = useRef<WheelSpin | null>(null);
   const face = useRef<SVGSVGElement>(null);
@@ -138,6 +140,10 @@ export function Stage({ wheel, preview, onDraw, afterDraw, audience, onBusyChang
     const next = startWheelSpin(layout, rotation, now, onDraw, reduce, Math.random());
     if (next) updateSpin(next);
   }, [afterDraw, canSpin, layout, onDraw, restingRotation, updateSpin]);
+
+  // 复用手动主持入口；暂停、制动、空盘、流程末帧都没有待执行的下一次动作。
+  useAutoAdvance(!!automatic && canSpin && !busy && !afterDraw?.hold,
+    active ? revealDelay : entryDelay, operate);
 
   const stop = () => {
     const previous = currentSpin.current;
