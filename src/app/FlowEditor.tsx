@@ -227,7 +227,7 @@ export function FlowEditor({ project, run, onEdit, onStart, selection, onSelect,
     <div className="app-editor-heading">
       <h1 id="flow-editor-title" tabIndex={-1} ref={heading}>编辑流程</h1>
       <button type="button" className="app-button app-button-outline" onClick={onBack}>
-        <ArrowLeft aria-hidden="true" />回到舞台
+        <ArrowLeft aria-hidden="true" />返回舞台
       </button>
     </div>
     <div className="flow-line">
@@ -258,11 +258,11 @@ export function FlowEditor({ project, run, onEdit, onStart, selection, onSelect,
       <FlowSteps key={flow.id} project={project} flow={flow} onChange={(steps) => updateFlow({ ...flow, steps })} />
     </>}
     <div className="app-editor-options">
-      <h2>自由主持</h2>
+      <h2>运行流程</h2>
       <div className="flow-line">
         <TargetSelect project={project} targetId={targetId} onTarget={onTarget} />
         <button type="button" className="app-button app-button-primary" disabled={!flow || !!problem}
-          onClick={() => onStart(flow.id, targetId)}>开始主持</button>
+          onClick={() => onStart(flow.id, targetId)}>开始流程</button>
       </div>
       <div className="app-editor-note" role="status">
         {targetId ? `本局持有的事实：${names.join('、') || '暂无'}` : '未指定对象。涉及按对象记录的事实或数值时，需要指定对象。'}
@@ -274,7 +274,7 @@ export function FlowEditor({ project, run, onEdit, onStart, selection, onSelect,
     </div>
     <div className="app-editor-options">
       <h2>工程对象 <span>{entities.length}</span></h2>
-      <p>可在自由主持时选择对象，也可以为某次调用固定对象。改名会同步到所有引用处。</p>
+      <p>单独转盘或开始流程时可以选择对象，也可以为某次子流程调用固定对象。改名会同步到所有引用处。</p>
       {entities.map((entity, i) => {
         const uses = targets.get(entity.id);
         return <div key={entity.id}>

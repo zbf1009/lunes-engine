@@ -61,11 +61,25 @@ button > svg { flex: none; }
 }
 .app-main, .app-stage { flex: 1; }
 
-/* 观众隐藏工具，不回收画幅。所有尺寸都相对入场画幅，放大时不重新排版。 */
+/* 全屏不回收工具栏的空间。指针闲置时收起控件，键盘焦点与打开的列表仍可见。 */
 .app-hosting > .app-header { min-height: var(--host-header-height); }
-.app-audience-mode > .app-main { padding-top: var(--host-header-height); }
+.app-fullscreen > .app-main { padding-top: var(--host-header-height); }
+.app-button.app-exit-fullscreen {
+  position: fixed;
+  z-index: 1;
+  inset-block-start: max(.25rem, env(safe-area-inset-top));
+  inset-inline-end: max(.5rem, env(safe-area-inset-right));
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--app-muted);
+}
+.app-fullscreen:not([data-controls]) :is(.stage__controls, .flow-host-bar, .selection-next):not(:has(:focus-visible, :popover-open), :focus-visible),
+.app-fullscreen:not([data-controls]) + .app-exit-fullscreen:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
 
-/* 对象、流程、插盘及本抽说明共用主持行；窄屏把第二组留在舞台下方。 */
+/* 为上下文和操作预留同一行；收起工具时也不改变舞台画幅。 */
 .app-stage:has(> .stage) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -73,44 +87,66 @@ button > svg { flex: none; }
 }
 .app-stage > .stage { grid-area: 2 / 1 / 3 / -1; }
 .flow-host-bar, .draw-note { grid-row: 1; }
-
-@container hosting (width >= 35rem) {
-  .app-stage:has(> .stage):has(> .flow-host-bar ~ :is(.flow-host-bar, .draw-note)) {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  }
+.flow-host-bar, .flow-context, .flow-progress, .flow-actions, .target-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-@container hosting (width < 35rem) {
-  .app-stage:has(> .stage) { grid-template-rows: 3.25rem minmax(0, 1fr) 3rem; }
-  .flow-host-bar ~ :is(.flow-host-bar, .draw-note) { grid-row: 3; }
-}
-
-.flow-host-bar, .target-select { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .flow-host-bar {
   flex: none;
-  justify-content: center;
   padding: 4px var(--app-gutter);
   color: var(--app-muted);
   font-size: .875rem;
+  line-height: 1.4;
 }
-.flow-host-bar > span, .flow-progress > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flow-progress { display: flex; min-width: 7rem; font-variant-numeric: tabular-nums; }
+.app-fullscreen .flow-host-bar { justify-content: flex-end; }
+.flow-context, .flow-host-bar > span { margin-inline-end: auto; }
+.flow-host-bar > span { max-height: 2.8em; overflow: auto; }
+.flow-progress { max-width: 100%; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.flow-progress > span { flex: none; }
+.flow-progress > strong, .flow-target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-progress > strong, .draw-note strong { color: var(--app-ink); font-weight: 640; }
+.flow-progress > span, .flow-target { border-inline-start: 1px solid var(--app-input-border); padding-inline-start: 8px; }
+.flow-actions, .flow-host-bar .app-button { flex: none; }
 .flow-auto[aria-pressed="true"] {
   color: var(--app-accent-dark);
   background: var(--app-tint);
   border-color: var(--app-accent);
 }
-@container hosting (width < 56rem) {
-  .flow-host-bar, .draw-note { --app-gutter: .5rem; }
-  .flow-host-bar:has(.flow-auto) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-rows: repeat(2, 1.375rem);
-    gap: 0 .375rem;
+
+@container hosting (width >= 35rem) {
+  /* 临时说明与流程共享列宽，末列只由操作本身决定。 */
+  .app-stage:has(> .flow-host-bar ~ .draw-note) {
+    grid-template-columns: fit-content(34%) minmax(0, 1fr) auto;
   }
-  .flow-progress { grid-area: 1 / 1 / -1; min-width: 0; }
-  .flow-progress:has(+ span) { grid-row: 1; }
-  .flow-progress + span { grid-area: 2 / 1; }
-  .flow-host-bar > .app-button { grid-row: 1 / -1; padding-inline: .375rem; }
+  .flow-host-bar:has(~ .draw-note) {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    column-gap: 0;
+  }
+  .flow-actions { grid-column: -2 / -1; }
+  .flow-host-bar ~ .draw-note {
+    grid-column: 2;
+    padding-inline: 8px;
+    margin-inline-start: 8px;
+  }
+  .flow-host-bar ~ .draw-note:has(> span) { border-inline-start: 1px solid var(--app-input-border); }
+  .flow-host-bar ~ .draw-note:has(.draw-end) { grid-column-end: -1; padding-inline-end: var(--app-gutter); }
+}
+@container hosting (width >= 56rem) {
+  .flow-progress:has(+ .flow-target) { flex: none; max-width: 65%; }
+}
+@container hosting (width < 56rem) {
+  .flow-context { flex-direction: column; align-items: start; gap: 0; }
+  .flow-target { max-width: 100%; padding: 0; border: 0; }
+  .flow-host-bar, .flow-actions, .flow-progress { gap: 6px; }
+  .flow-host-bar .app-button { padding-inline: 6px; }
+}
+@container hosting (width < 35rem) {
+  .app-stage:has(> .stage) { grid-template-rows: 3.25rem minmax(0, 1fr) 3rem; }
+  .flow-host-bar ~ .draw-note { grid-row: 3; }
 }
 .target-select { white-space: nowrap; font-size: .875rem; max-width: 28rem; }
 .target-select select { font-family: inherit; text-overflow: ellipsis; }
@@ -175,7 +211,7 @@ button > svg { flex: none; }
 }
 .app-button.app-icon { width: 40px; padding-inline: 0; }
 .app-danger, .app-error { color: var(--app-error); }
-.app-button.app-audience { margin-left: 8px; color: var(--app-accent-dark); background: var(--app-tint); }
+.app-button.app-expand { margin-left: 8px; color: var(--app-accent-dark); background: var(--app-tint); }
 
 .app-input {
   display: block;
@@ -199,7 +235,7 @@ button > svg { flex: none; }
 @media (hover: hover) and (pointer: fine) {
   .app-button:enabled:not([aria-current]):hover { background: var(--app-quiet); }
   .app-button.app-button-primary:enabled:hover { background: var(--app-accent-dark); }
-  .app-button.app-audience:enabled:hover { background: #d2e8e0; }
+  .app-button.app-expand:enabled:hover { background: #d2e8e0; }
   .app-button.app-danger:enabled:hover { background: #f7e9e6; }
   .app-input:not(:focus, [aria-invalid]):hover { border-color: var(--app-muted); }
 }
@@ -228,6 +264,13 @@ button > svg { flex: none; }
 }
 .app-file-options > .app-button { display: flex; justify-content: flex-start; width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .app-file-options > .app-compact-file { display: none; }
+.app-hosting:has(.stage__history) .app-show-records { display: none; }
+.stage__popover.run-records {
+  --stage-muted: var(--app-muted);
+  color: var(--app-ink);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
 .app-file-options > p { margin: 6px; border-top: 1px solid var(--app-rule); padding: 12px 6px 0; color: var(--app-muted); font-size: .875rem; overflow-wrap: anywhere; }
 .app-file-options > .app-error { color: var(--app-error); }
 .app-file-notice {
@@ -247,6 +290,8 @@ button > svg { flex: none; }
   overflow-wrap: anywhere;
 }
 .app-file-notice[role="status"] { pointer-events: none; color: var(--app-accent-dark); }
+/* 打开文件后马上开始流程时，短暂的成功提示不盖住流程操作。 */
+.app-hosting:has(.flow-host-bar .flow-actions) .app-file-notice[role="status"] { display: none; }
 .app-file-notice[role="alert"] span { max-height: 30dvh; overflow: auto; }
 .app-file-notice .app-button { flex: none; }
 
@@ -343,7 +388,7 @@ button > svg { flex: none; }
   .app-nav > .app-button { min-height: 38px; padding-inline: 8px; }
   .app-header-actions { gap: 0; }
   .app-header-actions > .app-button { width: 42px; }
-  .app-button.app-audience { margin-left: 0; }
+  .app-button.app-expand { margin-left: 0; }
   .app-file-options > .app-compact-file { display: flex; }
   .app-editor-cols { grid-template-columns: minmax(70px, 1fr) minmax(80px, 1fr) 1fr; }
   .app-editor-labels { display: none; }

@@ -76,7 +76,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
           <p>{number}</p>
         </div>
         <button type="button" className="app-button app-button-outline" disabled={invalid} onClick={onBack}>
-          <ArrowLeft aria-hidden="true" /> 回到舞台
+          <ArrowLeft aria-hidden="true" /> 返回舞台
         </button>
       </div>
 
@@ -95,7 +95,7 @@ export function Editor({ wheel, number, weightInputs, invalid, onEdit, onWeightC
         <p id="weight-guide">权重留空按 1 计算，填 0 则不参与抽取。选项文字可以手动换行。</p>
         {hasTarget && (project.entities?.length
           ? <TargetSelect project={project} targetId={targetId} onTarget={(id) => { setAssumption(undefined); onTarget(id); }} />
-          : <p>有按对象记录的事实或数值，请在「流程」中创建对象。</p>)}
+          : <p>有按对象记录的事实或数值，请先在流程编辑页新建对象。</p>)}
         {simulation && <PreviewInputs project={project} groups={groups} run={simulation} targetId={targetId} onChange={setAssumption} />}
         {items.length > 0 && <div className="app-editor-cols app-editor-labels" aria-hidden="true">
           <span /> <span>选项文字</span> <span>权重</span> <span>{probabilityLabel}</span> <span>操作</span>

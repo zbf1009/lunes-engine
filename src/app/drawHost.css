@@ -13,25 +13,36 @@
 .draw-options { margin: 20px 0; padding-left: 1.5rem; }
 .draw-options li { border-bottom: 1px solid var(--app-rule); }
 .draw-options label, .draw-note { display: flex; align-items: center; gap: 10px; }
-.draw-options label { padding: 14px 0; }
-.draw-options label:has(input) { cursor: pointer; }
+.draw-options label { padding: 14px 0; cursor: pointer; }
 .draw-options input { flex: none; width: 18px; height: 18px; margin: 0; }
 .draw-options span { flex: 1; white-space: pre-wrap; }
 .draw-options small { flex: none; }
 .draw-note {
-  justify-content: center;
-  gap: .375rem;
+  align-self: center;
+  gap: 8px;
   min-width: 0;
   padding-inline: var(--app-gutter);
   font-size: .875rem;
   line-height: 1.4;
 }
 .draw-note > span { max-height: 2.8em; overflow: auto; overflow-wrap: anywhere; }
-.draw-note > span:has(+ span) { min-width: 4em; }
-.draw-note > .app-button { flex: none; padding-inline: .375rem; }
-.draw-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.run-records { margin: 0 12px; font-size: .875rem; overflow-wrap: anywhere; }
-.run-records summary { padding: 10px 0; cursor: pointer; }
+.draw-note > .app-button { flex: none; padding-inline: 6px; }
+.draw-end { margin-inline-start: auto; }
+.draw-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-block: 8px;
+  background: var(--app-bg);
+}
+.draw-panel:has(.draw-actions) { padding-bottom: 0; scroll-padding-bottom: 56px; }
+@container hosting (height < 24rem) {
+  .draw-panel { padding-top: 8px; }
+  .draw-panel p, .draw-options { margin-block: 8px; }
+  .draw-options label { padding-block: 10px; min-height: 44px; }
+}
 .run-records ol { padding-inline-start: 1.75rem; line-height: 1.6; }
 .run-records small, .run-records p { display: block; color: var(--app-muted); }
 .run-records li { padding: 10px 0; border-top: 1px solid var(--app-rule); }

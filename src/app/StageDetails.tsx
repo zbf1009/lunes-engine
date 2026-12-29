@@ -55,9 +55,9 @@ export function StageDetails({ layout, probabilities = false, next = false }: {
 
   return <>
     <button type="button" className={`stage__quiet-button ${probabilities ? 'stage__info' : 'stage__browse'}`}
-      popoverTarget={id} aria-label={probabilities ? '查看盘面说明与实际抽取概率' : undefined}
+      popoverTarget={id} aria-label={probabilities ? '查看盘面说明与实际抽取概率' : title} title={title}
       onKeyDown={keepEscapeInPopover}>
-      {probabilities ? <Info size={19} aria-hidden="true" /> : <><List size={16} aria-hidden="true" />候选一览</>}
+      {probabilities ? <Info size={19} aria-hidden="true" /> : <><List size={17} aria-hidden="true" /><span>候选一览</span></>}
     </button>
     <div id={id} className="stage__popover" popover="auto" role="dialog" aria-labelledby={`${id}-title`}
       onToggle={(event) => setOpen(event.newState === 'open')} onKeyDown={keepEscapeInPopover}>

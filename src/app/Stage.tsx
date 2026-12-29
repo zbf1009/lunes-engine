@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { ArrowRight, Pause, Play, RotateCcw, Square } from 'lucide-react';
+import { ArrowRight, History, Pause, Play, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Wheel, WheelItem, WheelPreview } from '../core/index';
 import { entryDelay, revealDelay, useAutoAdvance } from './useAutoAdvance';
@@ -218,19 +218,19 @@ export function Stage({ wheel, preview, onDraw, afterDraw, automatic, audience, 
   const result = lastFrame?.phase === 'settled' ? lastFrame.result : null;
   const action = stopping ? '减速中' : active?.status === 'running' ? '暂停' :
     active?.status === 'paused' ? '继续' : !result ? '旋转' : afterDraw ? afterDraw.label : canSpin ? '再转一次' :
-      layout.unavailable === 'zero' ? '下次权重全零' : layout.unavailable === 'invalid' ? '下次权重无效' : '下次无候选';
+      audience ? '无法再转' : layout.unavailable === 'zero' ? '下次权重全零' : layout.unavailable === 'invalid' ? '下次权重无效' : '下次无候选';
   const ActionIcon = stopping ? Square : active?.status === 'running' ? Pause : result ? (afterDraw ? ArrowRight : RotateCcw) : Play;
   const wheelName = wheel.title.trim() ? wheel.title : '未命名转盘';
   const sceneClass = `stage__scene${legend ? ' stage__scene--legend' : ''}${focused ? ' stage__scene--focused' : ''}`;
   const interactive = audience && canSpin && !stopping;
 
   return (
-    <section className={audience ? 'stage stage--audience' : 'stage'} aria-label="转盘舞台">
-      <header className="stage__heading">
-        <h1>{wheelName}</h1>
-        {!audience && layout.items.length > 0 && <StageDetails layout={layout} probabilities next={!!result && !afterDraw?.action} />}
-      </header>
+    <section className="stage" aria-label="转盘舞台">
       <div className={sceneClass}>
+        <header className="stage__heading">
+          <h1>{wheelName}</h1>
+          {!audience && layout.items.length > 0 && <StageDetails layout={layout} probabilities next={!!result && !afterDraw?.action} />}
+        </header>
         <div className="stage__wheel">
           <svg ref={face} viewBox={`${-viewSize / 2} ${-viewSize / 2} ${viewSize} ${viewSize}`} aria-hidden="true"
             data-enter={count && !active ? '' : undefined} data-interactive={interactive ? '' : undefined}
@@ -261,22 +261,25 @@ export function Stage({ wheel, preview, onDraw, afterDraw, automatic, audience, 
               <strong>{result.item.text}</strong>
             </div>}
             {!count && <p className="stage__unavailable">
-              {shownLayout.unavailable === 'invalid' ? '不支持当前权重或权重比例，请调整后再转' :
+              {audience ? '无法抽取，请退出全屏查看原因。' :
+                shownLayout.unavailable === 'invalid' ? '不支持当前权重或权重比例，请调整后再转' :
                 shownLayout.unavailable === 'excluded' ? '没有符合条件的选项，无法抽取' :
                 shownLayout.unavailable === 'zero' ? '符合条件的选项权重都是 0，无法抽取' : '还没有选项，无法抽取'}
             </p>}
           </div>
         </div>
-        <div className="stage__controls">
-          {!audience && <>
-            <button className="stage__action" type="button" disabled={!canSpin} aria-disabled={stopping || undefined} onClick={operate}>
-              <ActionIcon size={17} aria-hidden="true" />{action}
-            </button>
-            {busy && <button className="stage__stop" type="button" aria-disabled={stopping || undefined} onClick={stop}>
-              <Square size={15} aria-hidden="true" />停盘
-            </button>}
-          </>}
-          {count > 0 && (!audience || legend) && <StageDetails layout={shownLayout} />}
+        <div className="stage__controls" role="group" aria-label="转盘操作">
+          {!audience && <button type="button" className="stage__quiet-button stage__history" disabled={busy}
+            popoverTarget="app-records" aria-label="本局记录" title="本局记录">
+            <History size={17} aria-hidden="true" /><span>本局记录</span>
+          </button>}
+          {busy && <button className="stage__stop" type="button" aria-disabled={stopping || undefined} onClick={stop}>
+            <Square size={15} aria-hidden="true" />停盘
+          </button>}
+          <button className="stage__action" type="button" disabled={!canSpin} aria-disabled={stopping || undefined} onClick={operate}>
+            <ActionIcon size={17} aria-hidden="true" />{action}
+          </button>
+          {count > 0 && <StageDetails layout={shownLayout} />}
         </div>
         {legend && <aside ref={legendBox} className="stage__legend" aria-label={focused ? '指针聚焦窗' : '候选一览'}>
           <div ref={legendList} className="stage__legend-list" style={focused ? { visibility: 'hidden' } : undefined}>

@@ -245,7 +245,7 @@ export function ItemRules({ project, itemId, rules, onChange }: RuleProps & { it
   const [editing, setEditing] = useState<string | null>(rules.length ? null : '');
   const current = rules.find((rule) => rule.id === editing);
   return <div className="rules-panel">
-    <p>作品规则 · 所有使用此盘的地方生效。抽前须满足全部参与条件。抽后作废的选项仍会揭晓，但不结算。</p>
+    <p>单独转盘和运行流程时都执行本盘规则，临时转盘除外。抽前须满足全部参与条件。抽后作废的选项仍会揭晓，但不结算。</p>
     {rules.map((rule) => <div className="rules-line" key={rule.id}>
       <span>{describe(project, rule)}</span>
       <button type="button" className="app-button app-icon" aria-label="修改规则" title="修改规则"

@@ -88,7 +88,7 @@ export function DrawHost({ project, wheel, run, targetId, choose, flow, audience
 
   if (progress?.selection && draw.status === 'done' && flow) {
     const next = draw.extra ? null : advanceFlow(flow.cursor);
-    return <SelectionReveal record={progress.selection} audience={audience} automatic={flow.automatic}
+    return <SelectionReveal record={progress.selection} automatic={flow.automatic}
       last={!next && !draw.extra} onNext={() => draw.extra ? beginExtra(draw) : flow.advance(next)} />;
   }
   if (progress?.panel && draw.status === 'waiting' && flow) {
@@ -105,7 +105,7 @@ export function DrawHost({ project, wheel, run, targetId, choose, flow, audience
   if (draw.status === 'blocked' && (progress?.panel || (!progress?.reveal && (choose || extraIndex)))) {
     return <section className="draw-panel" aria-label="抽取中止">
       <h1>{wheelTitle(wheel)}</h1>
-      <p role="alert">{audience ? '抽取中止' : draw.problem}</p>
+      <p role="alert">{audience ? '抽取已中止。请退出全屏查看原因。' : draw.problem}</p>
       {!audience && (flow ? <p>可以退出流程，调整规则或候选后重试。</p> :
         <button type="button" className="app-button app-button-outline" onClick={cancel}>结束本次抽取</button>)}
     </section>;
@@ -119,19 +119,21 @@ export function DrawHost({ project, wheel, run, targetId, choose, flow, audience
       afterDraw = { label: `追加抽取（${draw.extra.remaining}）`, outcome, action: () => beginExtra(draw) };
     } else if (draw.status === 'done' && flow) {
       const next = advanceFlow(flow.cursor);
-      afterDraw = { label: next ? '下一步' : '返回自由主持', outcome, hold: !next, action: () => flow.advance(next) };
+      afterDraw = { label: next ? '下一步' : '返回舞台', outcome, hold: !next, action: () => flow.advance(next) };
     } else if (draw.status === 'ready') {
       afterDraw = { label: reason ? '补抽' : '下一抽', outcome };
     } else {
-      afterDraw = { label: draw.status === 'waiting' ? '开始选择' : '查看中止原因', outcome,
+      afterDraw = { label: draw.status === 'waiting' ? '开始选择' : audience ? '查看中止提示' : '查看中止原因', outcome,
         action: () => setProgress({ ...progress, panel: true }) };
     }
   }
   return <>
     {!audience && !busy && progress && (progress.reveal?.reason || extraIndex > 0 || !flow) && <div className="draw-note">
-      {extraIndex > 0 && <span>第 {extraIndex} 次追加</span>}
-      {progress.reveal?.reason && <span>{progress.reveal.reason}</span>}
-      {!flow && <button type="button" className="app-button" onClick={cancel}>结束本次抽取</button>}
+      {(extraIndex > 0 || progress.reveal?.reason) && <span>
+        {extraIndex > 0 && <strong>第 {extraIndex} 次追加</strong>}
+        {extraIndex > 0 && progress.reveal?.reason && ' · '}{progress.reveal?.reason}
+      </span>}
+      {!flow && <button type="button" className="app-button draw-end" onClick={cancel}>结束本次抽取</button>}
     </div>}
     <Stage key={revision} wheel={wheel} preview={draw.preview} audience={audience} afterDraw={afterDraw} automatic={flow?.automatic}
       onDraw={spin} onBusyChange={onBusyChange} />
